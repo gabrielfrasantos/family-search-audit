@@ -242,6 +242,9 @@ class Person:
     def from_gx(cls, data: dict, pid: str) -> "Person":
         persons = data.get("persons", []) or []
         raw = next((p for p in persons if p.get("id") == pid), persons[0] if persons else {})
+        # A merged person is served under the surviving ID (FamilySearch redirects the old
+        # one): use that ID, so the person matches the IDs used in relationships.
+        pid = raw.get("id") or pid
         disp = raw.get("display", {}) or {}
         names = []
         for n in raw.get("names", []) or []:
@@ -273,6 +276,7 @@ class Family:
     siblings: list[tuple[str, list[str]]] = field(default_factory=list)  # sibling, its parents
     parents_of: dict[str, list[str]] = field(default_factory=dict)       # any id -> parent ids
     notes: list[str] = field(default_factory=list)
+    merged: dict[str, str] = field(default_factory=dict)                 # old id -> surviving id
 
     def p(self, pid: str) -> Person:
         return self.people[pid]
@@ -312,7 +316,16 @@ def _rels_parents(data: Optional[dict]) -> list[tuple[str, list[str]]]:
 
 def gather_family(client, pid: str, with_siblings: bool = True,
                   log: Callable[[str], None] = print) -> Family:
+    merged: dict[str, str] = {}
+
+    def canon(x: str) -> str:
+        return merged.get(x, x)
+
+    def canon_all(ids: list[str]) -> list[str]:
+        return list(dict.fromkeys(canon(x) for x in ids if x))
+
     def load(pid_: str, role: str) -> Optional[Person]:
+        pid_ = canon(pid_)
         if pid_ in fam.people:
             return fam.people[pid_]
         data = client.person(pid_)
@@ -320,8 +333,13 @@ def gather_family(client, pid: str, with_siblings: bool = True,
             fam.notes.append(f"Could not read person {pid_}")
             return None
         person = Person.from_gx(data, pid_)
+        if person.id != pid_:
+            merged[pid_] = person.id
+            fam.notes.append(f"{pid_} was merged into {person.id}; the surviving person is used.")
+            if person.id in fam.people:
+                return fam.people[person.id]
         person.role = role
-        fam.people[pid_] = person
+        fam.people[person.id] = person
         return person
 
     data = client.person(pid)
@@ -329,28 +347,57 @@ def gather_family(client, pid: str, with_siblings: bool = True,
         raise PersonNotFound(f"Person {pid} not found or not accessible.")
     focus = Person.from_gx(data, pid)
     focus.role = "focus"
-    fam = Family(focus=focus, people={pid: focus})
+    fam = Family(focus=focus, people={focus.id: focus}, merged=merged)
+    if focus.id != pid:
+        merged[pid] = focus.id
+        fam.notes.append(f"{pid} was merged into {focus.id}; the surviving person is audited.")
+        log(f"{pid} was merged into {focus.id} on FamilySearch; auditing {focus.id}")
+        pid = focus.id
     log(f"Focus: {focus.label}")
+
+    def rels(data_: Optional[dict]) -> list[tuple[str, list[str]]]:
+        """Relationships with every loaded ID replaced by its surviving ID."""
+        out = []
+        for child, ps in _rels_parents(data_):
+            for x in [child] + ps:
+                resolve(x)
+            out.append((canon(child), canon_all(ps)))
+        return out
+
+    def resolve(x: str) -> None:
+        """Learn the surviving ID of an ID seen in a relationship (one cached read)."""
+        if not x or x in fam.people or x in merged or x in checked:
+            return
+        checked.add(x)
+        d = client.person(x)
+        real = Person.from_gx(d, x).id if d else x
+        if real != x:
+            merged[x] = real
+            fam.notes.append(f"{x} was merged into {real}; the surviving person is used.")
+
+    checked: set[str] = set()
 
     def add_parents_of(child_id: str, role: str) -> list[str]:
         """Record (and load) the tree parents of child_id. Returns the parent ids."""
-        sets = [ps for c, ps in _rels_parents(client.parents(child_id)) if c == child_id]
+        sets = [ps for c, ps in rels(client.parents(child_id)) if c == child_id]
         found: list[str] = []
         for ps in sets:
             for x in ps:
-                if x not in found and load(x, role):
-                    found.append(x)
+                p = load(x, role)
+                if p and p.id not in found:
+                    found.append(p.id)
         if found:
             fam.parents_of[child_id] = sorted(set(fam.parents_of.get(child_id, []) + found))
         return found
 
     # parents (may be several parent sets)
-    sets = [ps for c, ps in _rels_parents(client.parents(pid)) if c == pid]
+    sets = [ps for c, ps in rels(client.parents(pid)) if c == pid]
     for ps in sets:
-        fam.parents_of[pid] = sorted(set(fam.parents_of.get(pid, []) + ps))
         for x in ps:
-            if x not in fam.parents and load(x, "parent"):
-                fam.parents.append(x)
+            p = load(x, "parent")
+            if p and p.id not in fam.parents:
+                fam.parents.append(p.id)
+        fam.parents_of[pid] = sorted(set(fam.parents_of.get(pid, []) + canon_all(ps)))
     if len(sets) > 1:
         fam.notes.append("The focus person has more than one set of parents in the tree.")
     # grandparents: needed to judge the parents' own parent link and records
@@ -362,11 +409,13 @@ def gather_family(client, pid: str, with_siblings: bool = True,
     for r in sp.get("relationships", []) or []:
         if short_type(r.get("type", "")) != "Couple":
             continue
-        a = (r.get("person1") or {}).get("resourceId", "")
-        b = (r.get("person2") or {}).get("resourceId", "")
+        a = canon((r.get("person1") or {}).get("resourceId", ""))
+        b = canon((r.get("person2") or {}).get("resourceId", ""))
         other = b if a == pid else a
-        if not other or not load(other, "spouse"):
+        p = load(other, "spouse") if other else None
+        if not p or p.id == pid:
             continue
+        other = p.id
         marriage = next((Fact.from_gx(f) for f in r.get("facts", []) or []
                          if short_type(f.get("type", "")) == "Marriage"), None)
         if any(c.spouse_id == other for c in fam.couples):
@@ -376,35 +425,46 @@ def gather_family(client, pid: str, with_siblings: bool = True,
 
     # children
     child_index: dict[str, int] = {}
-    for child, ps in _rels_parents(client.children(pid)):
-        if not child or child == pid:
+    for child, ps in rels(client.children(pid)):
+        p = load(child, "child") if child and child != pid else None
+        if not p or p.id == pid:
             continue
+        child, ps = p.id, canon_all(ps)
         if child in child_index:   # same child in several parent sets: merge, do not repeat
             i = child_index[child]
             fam.children[i] = (child, sorted(set(fam.children[i][1] + ps)))
-        elif load(child, "child"):
+        else:
             child_index[child] = len(fam.children)
             fam.children.append((child, ps))
-        else:
-            continue
         fam.parents_of[child] = sorted(set(fam.parents_of.get(child, []) + ps))
 
     # siblings: children of each parent
     if with_siblings and fam.parents:
         sib_index: dict[str, int] = {}
         for par in fam.parents:
-            for child, ps in _rels_parents(client.children(par)):
+            for child, ps in rels(client.children(par)):
                 if not child or child == pid:
                     continue
                 if child in sib_index:
                     i = sib_index[child]
                     fam.siblings[i] = (child, sorted(set(fam.siblings[i][1] + ps)))
-                elif load(child, "sibling"):
-                    sib_index[child] = len(fam.siblings)
-                    fam.siblings.append((child, ps))
                 else:
-                    continue
+                    p = load(child, "sibling")
+                    if not p or p.id == pid:
+                        continue
+                    child, ps = p.id, canon_all(ps)
+                    if child in sib_index:
+                        i = sib_index[child]
+                        fam.siblings[i] = (child, sorted(set(fam.siblings[i][1] + ps)))
+                    else:
+                        sib_index[child] = len(fam.siblings)
+                        fam.siblings.append((child, ps))
                 fam.parents_of[child] = sorted(set(fam.parents_of.get(child, []) + ps))
+    # IDs seen before a merge was discovered: rewrite them to the surviving IDs
+    if merged:
+        fam.parents_of = {canon(k): canon_all(v) for k, v in fam.parents_of.items()}
+        fam.children = [(canon(c), canon_all(ps)) for c, ps in fam.children]
+        fam.siblings = [(canon(c), canon_all(ps)) for c, ps in fam.siblings]
     log(f"Loaded {len(fam.parents)} parents, {len(fam.couples)} spouses, "
         f"{len(fam.children)} children, {len(fam.siblings)} siblings")
     return fam

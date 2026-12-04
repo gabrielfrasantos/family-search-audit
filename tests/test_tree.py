@@ -182,3 +182,12 @@ def test_resume_command_hides_token():
     from fsaudit.cli import _resume_command
     cmd = _resume_command(["X", "--tree", "--token", "abc", "--to-gen", "5"])
     assert "abc" not in cmd and cmd.endswith("--to-gen 5 --resume")
+
+
+def test_walk_follows_merged_ids():
+    c = pedigree(3)
+    c.merged["OLD-P2"] = "P2"
+    c.parent_rels = [(ch, ["OLD-P2" if p == "P2" else p for p in ps]) for ch, ps in c.parent_rels]
+    anc = {a.id: a for a in walk_ancestors(c, "P1", log=quiet)}
+    assert "OLD-P2" not in anc and anc["P2"].ahnen == [2] and anc["P4"].ahnen == [4]
+    assert "merged from OLD-P2" in anc["P2"].notes

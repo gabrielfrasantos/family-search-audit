@@ -111,6 +111,11 @@ def walk_ancestors(client, start_id: str, to_gen: Optional[int] = None,
     if not data:
         raise PersonNotFound(f"Person {start_id} not found or not accessible.")
     first = Person.from_gx(data, start_id)
+    merged: dict[str, str] = {}
+    if first.id != start_id:
+        log(f"{start_id} was merged into {first.id} on FamilySearch; using {first.id}")
+        merged[start_id] = first.id
+        start_id = first.id
     found: dict[str, Ancestor] = {start_id: Ancestor(start_id, 1, [], first.name, first.gender,
                                                      first.label, first.url)}
     edges: dict[str, list[tuple[str, int]]] = {}       # child -> [(parent, 0 father | 1 mother)]
@@ -126,14 +131,24 @@ def walk_ancestors(client, start_id: str, to_gen: Optional[int] = None,
                 child.notes.append(note)
             slots = {"m": 0, "f": 1}
             for pid in parents:
+                pid = merged.get(pid, pid)
                 if pid not in found:
                     pdata = client.person(pid)
                     if not pdata:
                         log(f"  could not read parent {pid} of {child.name}; skipped")
                         continue
                     p = Person.from_gx(pdata, pid)
-                    found[pid] = Ancestor(pid, gen + 1, [], p.name, p.gender, p.label, p.url)
-                    nxt.append(pid)
+                    if p.id != pid:          # merged: continue with the surviving person
+                        log(f"  {pid} was merged into {p.id}; using {p.id}")
+                        merged[pid] = p.id
+                        pid = p.id
+                    if pid not in found:
+                        found[pid] = Ancestor(pid, gen + 1, [], p.name, p.gender, p.label, p.url,
+                                              notes=[n for n in [f"merged from {k}" for k, v in
+                                                                 merged.items() if v == pid]])
+                        nxt.append(pid)
+                if any(par == pid for par, _ in edges.get(child_id, [])):
+                    continue                 # old and new ID of the same parent in one set
                 g = found[pid].gender.lower()[:1]
                 key = g if g in slots else next(iter(slots), None)
                 if key is not None:

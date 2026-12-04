@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import io
+import json
 import math
 import re
 import xml.etree.ElementTree as ET
@@ -38,6 +39,7 @@ class OcrResult:
     excerpt: str = ""
     image_path: str = ""
     message: str = ""
+    from_saved: bool = False      # reused a page already read (no download, no OCR)
 
     @property
     def readable(self) -> bool:
@@ -173,29 +175,67 @@ def assess(words: list[tuple[str, float]]) -> tuple[str, float, int]:
     return "unreadable", mean, len(good)
 
 
-def ocr_image(client, image_ark: str, expected_names: list[str], engine: str = "auto",
-              target_width: int = 2600, out_dir: Path = Path("images")) -> OcrResult:
-    res = OcrResult(image_ark=image_ark)
+def _resolve_engine(engine: str) -> tuple[str, dict[str, str], str]:
+    """(engine to use, available engines, error message or "")."""
     engines = available_engines()
     if not engines:
-        res.status, res.message = "skipped", ("no OCR engine installed (see README: "
-                                              "Tesseract + pytesseract, or easyocr)")
-        return res
+        return "", engines, ("no OCR engine installed (see README: Tesseract + pytesseract, "
+                             "or easyocr)")
     if engine == "auto":
         engine = "tesseract" if "tesseract" in engines else "easyocr"
     if engine not in engines:
-        res.status, res.message = "skipped", f"OCR engine '{engine}' not installed"
+        return engine, engines, f"OCR engine '{engine}' not installed"
+    return engine, engines, ""
+
+
+def _saved_path(out_dir: Path, image_ark: str, engine: str, width: int) -> Path:
+    return out_dir / f"{image_ark.replace(':', '_')}.ocr-{engine}-{width}.json"
+
+
+def ocr_saved(image_ark: str, engine: str = "auto", target_width: int = 2600,
+              out_dir: Path = Path("images")) -> bool:
+    """True when this image was already read with these settings (reusing it costs nothing)."""
+    eng, _, err = _resolve_engine(engine)
+    return not err and _saved_path(out_dir, image_ark, eng, target_width).exists()
+
+
+def ocr_image(client, image_ark: str, expected_names: list[str], engine: str = "auto",
+              target_width: int = 2600, out_dir: Path = Path("images")) -> OcrResult:
+    """OCR one record image and look for the expected names on it.
+
+    The words read are saved next to the image, so the same page met again (in another
+    family group of a tree run, or for another relative) is not downloaded or read again:
+    only the name search, which depends on who is expected, is redone."""
+    res = OcrResult(image_ark=image_ark)
+    engine, engines, err = _resolve_engine(engine)
+    if err:
+        res.status, res.message = "skipped", err
         return res
-    img, msg = download_image(client, image_ark, target_width, out_dir)
-    if img is None:
-        res.status, res.message = "restricted", msg
-        return res
-    res.image_path = str(out_dir / f"{image_ark.replace(':', '_')}.jpg")
-    try:
-        words, text = run_ocr(img, engine, engines[engine])
-    except Exception as e:  # pragma: no cover
-        res.status, res.message = "error", f"OCR failed: {e}"
-        return res
+    saved = _saved_path(out_dir, image_ark, engine, target_width)
+    words = None
+    if saved.exists():
+        try:
+            d = json.loads(saved.read_text(encoding="utf-8"))
+            words, text, msg = [(w, float(c)) for w, c in d["words"]], d["text"], d.get("msg", "")
+            res.image_path, res.from_saved = d.get("image_path", ""), True
+        except (OSError, ValueError, KeyError, TypeError):
+            words = None
+    if words is None:
+        img, msg = download_image(client, image_ark, target_width, out_dir)
+        if img is None:
+            res.status, res.message = "restricted", msg
+            return res
+        res.image_path = str(out_dir / f"{image_ark.replace(':', '_')}.jpg")
+        try:
+            words, text = run_ocr(img, engine, engines[engine])
+        except Exception as e:  # pragma: no cover
+            res.status, res.message = "error", f"OCR failed: {e}"
+            return res
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        tmp = saved.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"words": words, "text": text, "msg": msg,
+                                   "image_path": res.image_path}), encoding="utf-8")
+        tmp.replace(saved)
     res.engine = engine
     res.status, res.mean_conf, res.good_words = assess(words)
     tokens = [w for w, c in words if c >= 30]

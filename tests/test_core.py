@@ -214,3 +214,19 @@ def test_grandparent_in_baptism_documents_their_childs_parentage():
     ev = r.evals["GF"][0]
     assert ev.role == "grandparent" and ev.supports_child == "SON"
     assert r.scores["SON"].link == 2
+
+
+def test_merged_ids_resolve_to_the_surviving_person():
+    """Children list the mother under her old (merged) ID, the spouse list under the new one:
+    she must be one person, not two, and the old focus ID must still work."""
+    c = domingos_family()
+    c.merged["OLD-ANA"] = "DEMO-002"
+    c.merged["OLD-DOM"] = "DEMO-001"
+    c.parent_rels = [(ch, ["OLD-ANA" if p == "DEMO-002" else p for p in ps]) for ch, ps in c.parent_rels]
+    r = run_audit(c, "OLD-DOM", Options(hints=False), log=lambda *_: None)
+    fam = r.family
+    assert fam.focus.id == "DEMO-001" and "OLD-ANA" not in fam.people and "OLD-DOM" not in fam.people
+    assert all("DEMO-002" in ps for _, ps in fam.children)
+    assert fam.merged == {"OLD-DOM": "DEMO-001", "OLD-ANA": "DEMO-002"}
+    assert any("merged" in n for n in fam.notes)
+    assert "born-after-parent-death" in codes(r, "LATE-001")      # checks still work

@@ -11,7 +11,7 @@ from .checks import (Issue, SourceEval, check_family, cross_person_checks, evalu
 from .client import AuthError
 from .leads import Lead, build_leads, parse_hints
 from .model import Family, gather_family, load_sources
-from .ocr import OcrResult, ocr_image
+from .ocr import OcrResult, ocr_image, ocr_saved
 from .scoring import PersonScore, family_score, score_person
 
 
@@ -62,24 +62,24 @@ def run_audit(client, pid: str, opt: Options, log: Callable[[str], None] = print
     # OCR
     ocr: dict[str, list[tuple[str, OcrResult]]] = {}
     if opt.ocr:
-        done = 0
-        seen_images: dict[str, OcrResult] = {}
+        done = 0            # new pages read in this audit (pages read before are free)
         for x in fam.scored_ids:
             for ev in evals.get(x, []):
                 ark = ev.source.image_ark
-                if not ark or done >= opt.ocr_max and ark not in seen_images:
+                if not ark:
+                    continue
+                saved = ocr_saved(ark, opt.ocr_engine, opt.ocr_width, opt.image_dir)
+                if not saved and done >= opt.ocr_max:
                     continue
                 expected = [fam.people[x].name]
                 if ev.source.persona:
                     expected += list(ev.source.persona.names.values())
                 else:
                     expected += [fam.people[p].name for p in fam.parents_of.get(x, []) if p in fam.people]
-                if ark in seen_images:
-                    res = seen_images[ark]
-                else:
+                if not saved:
                     log(f"  OCR {done + 1}/{opt.ocr_max}: {ark}")
-                    res = ocr_image(client, ark, expected, opt.ocr_engine, opt.ocr_width, opt.image_dir)
-                    seen_images[ark] = res
+                res = ocr_image(client, ark, expected, opt.ocr_engine, opt.ocr_width, opt.image_dir)
+                if not res.from_saved and res.engine:
                     done += 1
                 ocr.setdefault(x, []).append((ev.source.id, res))
                 if res.readable and fam.people[x].name in res.names_missing and \
