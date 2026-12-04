@@ -164,7 +164,7 @@ python -m fsaudit L27G-L7Y --tree --open
 What the console shows (shortened; your names, numbers and times will differ):
 
 ```text
-14:02:11 Logged in as Gabriel
+14:02:11 Logged in as Your Name
 14:02:11 Tree audit of L27G-L7Y: generations 1 to the end of the tree
 14:02:11 Walking the pedigree of Domingos Pereira dos Santos (1773–1840) [L27G-L7Y]
 14:02:12   generation 2: 2 ancestors in the tree (of 2 possible) · 3 people so far
