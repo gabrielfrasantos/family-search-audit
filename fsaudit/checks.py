@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from . import names as nm
-from .dates import FuzzyDate, years_between
+from .dates import FuzzyDate, bounds, span, years_between
 from .model import BIRTH_TYPES, DEATH_TYPES, Family, Fact, Person, SourceRef
 
 SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
@@ -67,19 +67,25 @@ def check_family(fam: Family) -> list[Issue]:
     issues: list[Issue] = []
     P = fam.people
 
+    # Every date rule uses span(): the smallest and largest possible gap given each date's
+    # precision. A rule fires only if it is broken for ALL readings of the dates, so a
+    # year-only "1692" never conflicts with "1 April 1692".
+    def fmt(x: float) -> str:
+        return f"{x:.0f}" if abs(x) >= 1 else f"{x * 12:.0f} months"
+
     # 1. individual lifespans
     for p in P.values():
         b, d = p.birth, p.death
-        if b and d and b.qualifier != "before" and d.qualifier != "after":
-            span = years_between(b, d)
-            if span < -0.1:
+        if b and d:
+            lo, hi = span(b, d)
+            if hi < 0:
                 issues.append(Issue(_soft("error", b, d), "death-before-birth", p.id,
                                     f"Death ({d}) is before birth ({b}).", penalty=2))
-            elif span > 105:
+            elif lo > 105:
                 issues.append(Issue("warning", "very-old", p.id,
-                                    f"Would have lived {span:.0f} years ({b} – {d}).", penalty=1))
+                                    f"Would have lived at least {lo:.0f} years ({b} – {d}).", penalty=1))
         bf, cf = p.fact("Birth"), p.fact("Christening", "Baptism")
-        if bf and cf and bf.date and cf.date and years_between(bf.date, cf.date) < -0.05:
+        if bf and cf and bf.date and cf.date and span(bf.date, cf.date)[1] < 0:
             issues.append(Issue(_soft("error", bf.date, cf.date), "baptism-before-birth", p.id,
                                 f"Baptism ({cf.date}) is before birth ({bf.date}).", penalty=1))
 
@@ -93,39 +99,39 @@ def check_family(fam: Family) -> list[Issue]:
     for par_id, child_id in sorted(pairs):
         par, child = P[par_id], P[child_id]
         cb = child.birth
-        age = _age(par.birth, cb)
         mother = par.gender.lower().startswith("f")
         father = par.gender.lower().startswith("m")
-        if age is not None:
+        if par.birth and cb:
+            amin, amax = span(par.birth, cb)        # parent's age at the child's birth
             lo_err, lo_warn = (12, 14) if mother else (13, 16)
             hi_warn, hi_err = (48, 55) if mother else (70, 80)
             role = "mother" if mother else "father" if father else "parent"
-            if age < 0:
+            if amax < 0:
                 issues.append(Issue(_soft("error", par.birth, cb), "parent-younger-than-child",
                                     par_id, f"Born after their child {child.name} ({par.birth} vs {cb}).",
                                     child_id, penalty=2))
-            elif age < lo_err:
+            elif amax < lo_err:
                 issues.append(Issue(_soft("error", par.birth, cb), "parent-too-young", par_id,
-                                    f"Would be {age:.0f} years old as {role} of {child.name} "
+                                    f"Would be at most {fmt(amax)} years old as {role} of {child.name} "
                                     f"({cb}).", child_id, penalty=2))
-            elif age < lo_warn:
+            elif amax < lo_warn:
                 issues.append(Issue("warning", "parent-very-young", par_id,
-                                    f"Only {age:.0f} as {role} of {child.name}.", child_id, penalty=0.5))
-            elif age > hi_err:
+                                    f"At most {fmt(amax)} as {role} of {child.name}.", child_id, penalty=0.5))
+            elif amin > hi_err:
                 issues.append(Issue(_soft("error", par.birth, cb), "parent-too-old", par_id,
-                                    f"Would be {age:.0f} years old as {role} of {child.name} "
+                                    f"Would be at least {amin:.0f} years old as {role} of {child.name} "
                                     f"({cb}).", child_id, penalty=2))
-            elif age > hi_warn:
+            elif amin > hi_warn:
                 issues.append(Issue("warning", "parent-old", par_id,
-                                    f"{age:.0f} years old as {role} of {child.name}.", child_id, penalty=0.5))
+                                    f"At least {amin:.0f} years old as {role} of {child.name}.",
+                                    child_id, penalty=0.5))
         pd = par.death
-        if pd and cb and pd.qualifier != "after" and cb.qualifier != "before":
-            gap = years_between(pd, cb)
+        if pd and cb:
+            gmin, _ = span(pd, cb)
             limit = 0.0 if mother else 10 / 12
-            if gap > limit + 0.05:
-                sev = _soft("error", pd, cb)
-                issues.append(Issue(sev, "born-after-parent-death", child_id,
-                                    f"Born {gap:.1f} years after {par.name} died ({pd}).",
+            if gmin > limit + 0.05:
+                issues.append(Issue(_soft("error", pd, cb), "born-after-parent-death", child_id,
+                                    f"Born at least {fmt(gmin)} after {par.name} died ({pd}).",
                                     par_id, penalty=2))
 
     # 3. marriages
@@ -135,23 +141,25 @@ def check_family(fam: Family) -> list[Issue]:
             p = P.get(who)
             if not p or not m:
                 continue
-            age = _age(p.birth, m)
-            if age is not None and age < 12:
-                issues.append(Issue(_soft("error", p.birth, m), "married-too-young", who,
-                                    f"Would be {age:.0f} at marriage ({m}).", penalty=2))
-            elif age is not None and age < 14:
-                issues.append(Issue("warning", "married-young", who,
-                                    f"Only {age:.0f} at marriage ({m}).", penalty=0.5))
-            if p.death and p.death.qualifier != "after" and m.qualifier != "before" and \
-                    years_between(p.death, m) > 0.05:
+            if p.birth:
+                _, amax = span(p.birth, m)
+                if amax < 12:
+                    issues.append(Issue(_soft("error", p.birth, m), "married-too-young", who,
+                                        f"Would be at most {fmt(amax)} at marriage ({m}).", penalty=2))
+                elif amax < 14:
+                    issues.append(Issue("warning", "married-young", who,
+                                        f"At most {fmt(amax)} at marriage ({m}).", penalty=0.5))
+            if p.death and span(p.death, m)[0] > 0.05:
                 issues.append(Issue(_soft("error", p.death, m), "married-after-death", who,
                                     f"Marriage ({m}) after death ({p.death}).", penalty=2))
         sp = P.get(c.spouse_id)
         if sp and fam.focus.birth and sp.birth:
-            gap = abs(years_between(fam.focus.birth, sp.birth))
+            lo, hi = span(fam.focus.birth, sp.birth)
+            gap = min(abs(lo), abs(hi)) if lo * hi > 0 else 0
             if gap > 30:
                 issues.append(Issue("info", "age-gap", c.spouse_id,
-                                    f"Age gap with {fam.focus.name} is {gap:.0f} years.", fam.focus.id))
+                                    f"Age gap with {fam.focus.name} is at least {gap:.0f} years.",
+                                    fam.focus.id))
 
     # 4. suspicious relationships
     fp = set(fam.parents_of.get(fam.focus.id, []))
@@ -265,6 +273,38 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                               if f.type in BIRTH_TYPES and f.date), None)
             if pm.ok and rec_birth and abs(years_between(person.birth, rec_birth)) <= 3:
                 best, best_id = pm, pr.principal_id
+        # The main person of a baptism/death cannot be this person if the dates are
+        # decades apart: it is a namesake, usually a son named after his father (or a
+        # daughter after her mother). Then this person is one of the other people in the
+        # record, if any matches; otherwise the record is not about them.
+        if best_id == pr.principal_id and best and best.ok and best.level in ("single", "weak"):
+            rec_ev = next((f.date for f in pr.principal_facts if f.date and
+                           f.type in BIRTH_TYPES + DEATH_TYPES), None)
+            rec_type = next((f.type for f in pr.principal_facts if f.date and
+                             f.type in BIRTH_TYPES + DEATH_TYPES), "")
+            mine = person.birth if rec_type in BIRTH_TYPES else person.death
+            if rec_ev and mine:
+                lo, hi = span(mine, rec_ev)
+                if lo > 15 or hi < -15:
+                    alt, alt_id = None, ""
+                    for lid, rec_name in pr.names.items():
+                        if lid == pr.principal_id or not rec_name.strip():
+                            continue
+                        if pr.genders.get(lid) and person.gender and \
+                                pr.genders[lid][:1].lower() != person.gender[:1].lower():
+                            continue
+                        m = nm.best_match(rec_name, person.names)
+                        if not m.ok:
+                            g = nm.compare_given(rec_name, person.name)
+                            m = g if g.ok else m
+                        if m.ok and (alt is None or m.score > alt.score):
+                            alt, alt_id = m, lid
+                    ev.notes.append(f"main person '{pr.principal_name}' is a namesake "
+                                    f"({rec_type} {rec_ev})")
+                    if alt is not None:
+                        best, best_id = alt, alt_id
+                    else:
+                        best = nm.NameMatch(0.0, "mismatch", "namesake: dates decades apart")
         ev.match, ev.matched_name = best, pr.names.get(best_id, "")
         ev.role = pr.role_of(best_id) if best and best.ok else "?"
         if not best or not best.ok:
@@ -272,11 +312,13 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
             ev.notes.append("name not found in record")
             evals.append(ev)
             continue
-        same_tokens = sorted(nm.parse(ev.matched_name).tokens) in [sorted(nm.parse(n).tokens) for n in person.names]
-        if best.level in ("variant", "weak") and ev.matched_name not in person.names and not same_tokens:
+        new_words = nm.new_words(ev.matched_name, person.names)
+        if best.level in ("variant", "weak") and ev.matched_name not in person.names and new_words \
+                and nm.is_complete_name(ev.matched_name):
             issues.append(Issue("info", "name-variant", person.id,
-                                f"Record writes the name as '{ev.matched_name}'. Consider adding it "
-                                "as an alternate name if correct."))
+                                f"Record writes the name as '{ev.matched_name}' (adds "
+                                f"{', '.join(new_words)}). Consider adding it as an alternate name "
+                                "if correct."))
         if ev.role == "principal":
             if ev.event in BIRTH_TYPES:
                 ev.covers.add("Birth")
@@ -290,27 +332,46 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                     continue   # residence, occupation... legitimately differ between records
                 tf = _tree_fact_for(person, f)
                 if tf and tf.date and f.date:
-                    diff = abs(years_between(tf.date, f.date))
-                    tol = 1.5 if (f.type in BIRTH_TYPES and tf.type != f.type) else 0.6
-                    if not (tf.date.exact and f.date.exact):
-                        tol += 2
-                    if diff > tol:
+                    lo, hi = span(tf.date, f.date)       # record minus tree, at their precision
+                    tol = 1.5 if (f.type in BIRTH_TYPES and tf.type != f.type) else 0.0
+                    if tf.date.qualifier in ("before", "after"):
+                        # "after 1743" vs a record of 1786: compatible on paper, but a gap of
+                        # decades usually means a namesake (a son) or a record attached by mistake
+                        t_lo, t_hi = bounds(tf.date)
+                        r_lo, r_hi = bounds(f.date)
+                        gap = r_lo - t_lo if tf.date.qualifier == "after" else t_hi - r_hi
+                        if gap > 30:
+                            issues.append(Issue("warning", "date-far-from-bound", person.id,
+                                                f"{f.type} in record is {f.date}, {gap:.0f} years past "
+                                                f"the tree's '{tf.date}'. Check that the record is not "
+                                                "about a namesake (e.g. a son).", penalty=1))
+                            ev.notes.append(f"date far from tree {f.type}")
+                    elif lo > tol or hi < -tol:
                         issues.append(Issue("warning", "date-conflict", person.id,
                                             f"{f.type} in record is {f.date} but tree has "
                                             f"{tf.type} {tf.date}.", penalty=1))
                         ev.notes.append(f"date conflict {f.type}")
             # parents in record vs tree
             rec_par = pr.parents_names(pr.principal_id)
+            complete = [n for n in rec_par if nm.is_complete_name(n)]
             if rec_par:
                 tp = _tree_names(fam, tree_parents)
-                hits = [n for n in rec_par if tp and nm.best_match(n, tp).ok]
+                hits = [n for n in rec_par if n.strip() and tp and nm.best_match(n, tp).ok]
                 if hits:
                     ev.names_parents = True
+                elif tp and not complete:
+                    ev.notes.append("parents only partly indexed: "
+                                    + ", ".join(n.strip() or "(blank)" for n in rec_par))
                 elif tp:
-                    issues.append(Issue("error", "parents-conflict", person.id,
-                                        f"Record names parents {', '.join(rec_par)}, which do not "
-                                        f"match the tree parents ({', '.join(fam.people[x].name for x in tree_parents if x in fam.people)}).",
-                                        penalty=2))
+                    partial = len(complete) < len(rec_par)
+                    rec_par = complete
+                    issues.append(Issue("warning" if partial else "error", "parents-conflict", person.id,
+                                        f"Record names parent{'s' if len(rec_par) > 1 else ''} "
+                                        f"{', '.join(rec_par)}, which do"
+                                        f"{'' if len(rec_par) > 1 else 'es'} not match the tree parents "
+                                        f"({', '.join(fam.people[x].name for x in tree_parents if x in fam.people)})"
+                                        + (" (the other parent is not fully indexed)." if partial else "."),
+                                        penalty=1 if partial else 2))
                     ev.notes.append("parents differ from tree")
             rec_sp = pr.spouse_names(pr.principal_id)
             if rec_sp and spouse_ids:
@@ -324,7 +385,7 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                 if c and (nm.compare_given(child_name, c.name).ok or nm.best_match(child_name, c.names).ok):
                     ev.supports_child = cid
                     break
-            if not ev.supports_child:
+            if not ev.supports_child and nm.has_given_name(child_name):
                 issues.append(Issue("info", "child-not-in-tree", person.id,
                                     f"Record shows a child '{child_name}' ({ev.event} "
                                     f"{_first_date(pr)}) who is not linked in the tree.",))
@@ -410,6 +471,10 @@ def _not_named_issue(fam: Family, person: Person, pr, ev: SourceEval) -> Issue:
                      f"their relative(s) {', '.join(n for _, n in kin)}: {hint}. Check the "
                      "image; the index may be wrong.", penalty=0.5)
     blank_any = any(not v.strip() for v in pr.names.values())
+    if blank_any or not nm.has_given_name(pr.principal_name):
+        return Issue("warning", "source-index-incomplete", person.id,
+                     f"Attached record {what} cannot be checked: the index has blank or partial "
+                     "names. Read the image to confirm it is about this person.", penalty=0.5)
     return Issue("error", "source-other-person", person.id,
                  f"Attached record {what} does not mention this person by any known name, nor "
                  "any of their parents, spouses or children: may belong to someone else."
@@ -443,14 +508,15 @@ def missing_fact_sources(person: Person, evals: list[SourceEval]) -> list[Issue]
     if not person.sources:
         issues.append(Issue("warning", "no-sources", person.id, "No sources attached.", penalty=1))
         return issues
-    pen = 0.0
+    missing = []
     for label, types in (("Birth", BIRTH_TYPES), ("Death", DEATH_TYPES)):
         f = person.fact(*types)
-        if f and label not in covered and pen < 1:
-            pen += 0.5
-            issues.append(Issue("warning", f"{label.lower()}-unsourced", person.id,
-                                f"{label} ({f.date_text or f.place}) has no source that documents it.",
-                                penalty=0.5))
+        if f and label not in covered:
+            missing.append(f"{label.lower()} ({f.date_text or f.place})")
+    if missing:   # one line per person, not one per fact
+        issues.append(Issue("warning", "facts-unsourced", person.id,
+                            f"No source documents the {' or the '.join(missing)}.",
+                            penalty=0.5 * len(missing)))
     return issues
 
 

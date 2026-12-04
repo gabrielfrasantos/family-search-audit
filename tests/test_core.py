@@ -144,7 +144,7 @@ def test_parents_of_focus_have_their_own_parents_loaded():
     c.add(gx_person("GP-2", "Joana Maria", "Female"))
     c.child_of("XXXX-001", "GP-1", "GP-2")
     r = run_audit(c, "L27G-L7Y", Options(hints=False), log=lambda *_: None)
-    assert r.scores["XXXX-001"].link == 1               # was 0: "no parents in tree"
+    assert r.scores["XXXX-001"].link > 0                # was 0: "no parents in tree"
     assert not any(l.title.startswith("Identify the parents of Manoel") for l in r.leads)
     assert r.scores["XXXX-002"].link == 0               # really has no parents
 
