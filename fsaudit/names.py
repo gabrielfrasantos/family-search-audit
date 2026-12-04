@@ -28,6 +28,8 @@ DEVOTIONAL = {"jesus", "conceicao", "rosario", "nascimento", "assumpcao", "assun
 
 # Abbreviation -> expansion(s). Keys are accent-free, lower-case, without dots.
 ABBREV: dict[str, tuple[str, ...]] = {
+    # old spellings of the same given name
+    "manuel": ("manoel",), "joam": ("joao",), "filipe": ("felipe",), "phelipe": ("felipe",),
     "domos": ("domingos",), "doms": ("domingos",), "dom": ("domingos",),
     "pera": ("pereira",), "pra": ("pereira",), "perra": ("pereira",), "pr": ("pereira",),
     "inca": ("ignacia",), "igna": ("ignacia",), "ignca": ("ignacia",), "ign": ("ignacia",),
@@ -148,6 +150,43 @@ def _alt_sim(a: tuple[str, ...], b: tuple[str, ...]) -> float:
     return best
 
 
+# Full given names that are never abbreviations of a longer one ("Maria" is not "Mariana").
+COMMON_GIVEN = {"maria", "ana", "rosa", "rita", "joao", "jose", "luis", "luiz", "pedro", "paulo",
+                "bento", "ines", "isabel", "clara", "julia", "marta", "joana", "maria", "tome",
+                "luzia", "lusia", "lucia", "lusia", "mariana", "manoel", "manuel", "antonio",
+                "antonia", "francisco", "francisca", "joaquim", "joaquina", "domingos", "felipe",
+                "filipe", "miguel", "gabriel", "vicente", "bernardo", "caetano", "ignacio",
+                "inacio", "ignacia", "inacia", "teresa", "tereza", "jeronimo", "gertrudes",
+                "floriana", "floriano", "custodia", "custodio", "anna", "joze", "lourenco",
+                "lorenso", "angela", "angelo", "catarina", "catharina", "margarida", "barbara"}
+
+
+def _given_one(x: str, y: str) -> float:
+    if x == y:
+        return 1.0
+    if not x or not y:
+        return 0.0
+    # Antonio/Antonia, Francisco/Francisca, Joaquim/Joaquina: different people
+    if len(x) > 3 and len(y) > 3 and x[:-1] == y[:-1] and {x[-1], y[-1]} <= {"a", "o"}:
+        return 0.3
+    if x in ("joaquim", "joakim") and y.startswith("joaquin") or y in ("joaquim",) and x.startswith("joaquin"):
+        return 0.3
+    short, long_ = sorted((x, y), key=len)
+    if long_.startswith(short) and len(long_) - len(short) >= 2:
+        # "Joaq" -> Joaquim is an abbreviation; "Maria" -> "Mariana" is another name
+        if 3 <= len(short) <= 6 and short not in COMMON_GIVEN:
+            return 0.88
+        return 0.4
+    if short in long_ and len(long_) - len(short) >= 2:
+        return 0.4
+    return _sim(x, y)
+
+
+def given_sim(a: tuple[str, ...], b: tuple[str, ...]) -> float:
+    """Similarity of two GIVEN names: strict, because given names are distinct names."""
+    return max(_given_one(x, y) for x in a for y in b)
+
+
 @dataclass
 class NameMatch:
     score: float          # 0..1
@@ -168,15 +207,17 @@ def compare(a: str, b: str) -> NameMatch:
         return NameMatch(1.0, "exact")
     if sorted(pa.tokens) == sorted(pb.tokens):
         return NameMatch(0.9, "variant", "same names in a different order")
-    g = _alt_sim(pa.alt_tokens[0], pb.alt_tokens[0])
+    g = given_sim(pa.alt_tokens[0], pb.alt_tokens[0])
+    if g < 0.88:
+        g = min(g, 0.6)      # different given names: do not let surnames rescue the match
     if pa.single or pb.single:
-        if g >= 0.85:
+        if g >= 0.88:
             return NameMatch(0.6, "single", "only a given name to compare")
         return NameMatch(g * 0.5, "mismatch", "given names differ")
     if g < 0.75:
         # given name may be compound: "Anna Ignacia" vs "Ignacia"
-        rest_hit = any(_alt_sim(pa.alt_tokens[0], t) >= 0.85 for t in pb.alt_tokens[1:]) or \
-            any(_alt_sim(pb.alt_tokens[0], t) >= 0.85 for t in pa.alt_tokens[1:])
+        rest_hit = any(given_sim(pa.alt_tokens[0], t) >= 0.88 for t in pb.alt_tokens[1:2]) or \
+            any(given_sim(pb.alt_tokens[0], t) >= 0.88 for t in pa.alt_tokens[1:2])
         if not rest_hit:
             return NameMatch(g * 0.5, "mismatch", "given names differ")
         g = 0.8
@@ -201,10 +242,51 @@ def compare_given(a: str, b: str) -> NameMatch:
     pa, pb = parse(a), parse(b)
     if not pa.tokens or not pb.tokens:
         return NameMatch(0.0, "mismatch", "empty name")
-    g = _alt_sim(pa.alt_tokens[0], pb.alt_tokens[0])
-    if g >= 0.85:
+    g = given_sim(pa.alt_tokens[0], pb.alt_tokens[0])
+    if g >= 0.88:
         return NameMatch(round(0.8 * g, 2), "single", "given name matches (baptismal name)")
+    # baptismal name may be the second of a compound given name: "Antonia" ~ "Anna Antonia"
+    for alt in (pb.alt_tokens[1:2] if pa.single else []) + (pa.alt_tokens[1:2] if pb.single else []):
+        if not any(t in DEVOTIONAL for t in alt):
+            g2 = given_sim(pa.alt_tokens[0] if pa.single else pb.alt_tokens[0], alt)
+            if g2 >= 0.88:
+                return NameMatch(0.66, "single", "matches the second given name")
     return NameMatch(round(g * 0.5, 2), "mismatch", "given names differ")
+
+
+def is_complete_name(name: str) -> bool:
+    """A name usable for comparison: a given name plus at least one more word.
+
+    Index entries like '', '<Unknown>', 'Carneiro', 'de Jesus', 'dos Santos, “Brasil…”'
+    (surname only) cannot confirm or contradict anything.
+    """
+    raw = _raw_tokens((name or "").split(",")[0].split("“")[0].split('"')[0])
+    if not raw or "unknown" in raw:
+        return False
+    if raw[0] in PARTICLES:
+        return False
+    core = [t for t in raw if t not in PARTICLES]
+    return len(core) >= 2
+
+
+def new_words(name: str, known: list[str]) -> list[str]:
+    """Full words of `name` not found (even as a variant) in any of the known names.
+    Abbreviations ('Ign', 'Ca') and shorter forms add nothing worth recording."""
+    have = [t for k in known for t in parse(k).alt_tokens]
+    out = []
+    for raw, alts in zip([t for t in _raw_tokens(name) if t not in PARTICLES], parse(name).alt_tokens):
+        if len(raw) < 4 or any(x in DEVOTIONAL for x in alts):
+            continue
+        if not any(_alt_sim(alts, h) >= 0.85 for h in have):
+            out.append(raw.capitalize())
+    return out
+
+
+def has_given_name(name: str) -> bool:
+    """False for blank, '<Unknown>' or surname-only index entries ('de Araújo Vigra').
+    A lone given name ('Luiza') is normal in baptisms and counts as having one."""
+    raw = _raw_tokens((name or "").split(",")[0].split("“")[0].split('"')[0])
+    return bool(raw) and "unknown" not in raw and raw[0] not in PARTICLES
 
 
 def best_match(name: str, candidates: list[str]) -> NameMatch:
@@ -256,7 +338,7 @@ def ocr_tokens_contain(name: str, ocr_tokens: list[str], window: int = 7) -> tup
         raw = strip_accents(t.lower()).strip(".,;:()")
         can.append(tuple(dict.fromkeys(canon(x) for x in expand(raw))) if raw else ("",))
     for i, tok in enumerate(can):
-        if _alt_sim(p.alt_tokens[0], tok) < 0.8:
+        if given_sim(p.alt_tokens[0], tok) < 0.88:
             continue
         if p.single:
             return True, ocr_tokens[i]
