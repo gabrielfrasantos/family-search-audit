@@ -230,3 +230,37 @@ def test_merged_ids_resolve_to_the_surviving_person():
     assert fam.merged == {"OLD-DOM": "DEMO-001", "OLD-ANA": "DEMO-002"}
     assert any("merged" in n for n in fam.notes)
     assert "born-after-parent-death" in codes(r, "LATE-001")      # checks still work
+
+
+def test_misindexed_name_with_relatives_is_a_warning_not_another_person():
+    """Son's baptism indexes the mother as 'Sedica Cancida Bandeira' but names her husband:
+    an indexing error to check, not a record of someone else."""
+    from .fake import FakeClient, persona
+    c = FakeClient()
+    c.add(gx_person("MOM", "Luiza Candida Bandeira", "Female", [gx_fact("Birth", "1870", "+1870")]))
+    c.add(gx_person("DAD", "Elias Augusto de Brito", "Male"))
+    c.add(gx_person("KID", "Francisco de Brito", "Male", [gx_fact("Birth", "1895", "+1895")]))
+    c.marry("MOM", "DAD")
+    c.child_of("KID", "DAD", "MOM")
+    c.personas["B"] = persona(("c", "Francisco", "Male", [gx_fact("Christening", "1895", "+1895-04-28")]),
+                              [("f", "Elias Augusto de Brito", "Male"), ("m", "Sedica Cancida Bandeira", "Female")],
+                              [("ParentChild", "f", "c"), ("ParentChild", "m", "c"), ("Couple", "f", "m")])
+    c.source("MOM", "S1", "Batismo do filho Francisco", "https://familysearch.org/ark:/61903/1:1:B")
+    r = run_audit(c, "MOM", Options(hints=False), log=lambda *_: None)
+    got = [i for i in r.issues if i.person_id == "MOM" and i.code.startswith("source-")]
+    assert [i.code for i in got] == ["source-name-not-indexed"]
+    assert "Sedica Cancida Bandeira" in got[0].message and got[0].severity == "warning"
+
+
+def test_record_without_person_or_relatives_is_still_another_person():
+    r = run_audit(domingos_family(), "DEMO-001", Options(hints=False), log=lambda *_: None)
+    assert any(i.code == "source-other-person" and i.person_id == "DEMO-001" for i in r.issues)
+
+
+def test_godparent_entry_is_a_note():
+    c = domingos_family()
+    c.sources_["DEMO-001"] = [(sid, "Batismo do afilhado Joaquim (padrinho)" if sid == "WRNG-SRC" else t, a, tg)
+                              for sid, t, a, tg in c.sources_["DEMO-001"]]
+    r = run_audit(c, "DEMO-001", Options(hints=False), log=lambda *_: None)
+    assert "source-as-godparent" in codes(r, "DEMO-001")
+    assert "source-other-person" not in codes(r, "DEMO-001")

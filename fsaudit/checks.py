@@ -268,10 +268,7 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
         ev.match, ev.matched_name = best, pr.names.get(best_id, "")
         ev.role = pr.role_of(best_id) if best and best.ok else "?"
         if not best or not best.ok:
-            issues.append(Issue("error", "source-other-person", person.id,
-                                f"Attached record '{pr.principal_name}' ({ev.event or 'record'}) "
-                                "does not mention this person by any known name: may belong to "
-                                "someone else.", penalty=2))
+            issues.append(_not_named_issue(fam, person, pr, ev))
             ev.notes.append("name not found in record")
             evals.append(ev)
             continue
@@ -355,6 +352,69 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                 ev.names_parents = True
         evals.append(ev)
     return evals, issues
+
+
+GODPARENT_WORDS = ("padrinho", "madrinha", "padrinhos", "afilhad", "godparent", "godmother",
+                   "godfather", "testemunha", "witness", "sponsor", "peet", "getuige")
+
+
+def _tree_relatives(fam: Family, pid: str) -> list[str]:
+    """Tree parents, children and spouses of pid (as far as this family group knows them)."""
+    out = list(fam.parents_of.get(pid, []))
+    out += [c for c, ps in fam.parents_of.items() if pid in ps]
+    if pid == fam.focus.id:
+        out += fam.spouses
+    elif pid in fam.spouses:
+        out.append(fam.focus.id)
+    return [x for x in dict.fromkeys(out) if x in fam.people and x != pid]
+
+
+def _not_named_issue(fam: Family, person: Person, pr, ev: SourceEval) -> Issue:
+    """The person's name was not found in an attached record. If the record does name their
+    tree relatives, it is most likely about them and the index misread or left out their
+    name: a warning to check the image, not a record of someone else."""
+    what = f"'{pr.principal_name or ev.source.title[:60] or pr.ark}' ({ev.event or 'record'})"
+    note = f"{ev.source.title} {ev.source.citation}".lower()
+    if any(w in note for w in GODPARENT_WORDS):
+        return Issue("info", "source-as-godparent", person.id,
+                     f"Attached record {what} is noted as a godparent/witness entry. Indexes "
+                     "usually leave godparents and witnesses out, so their name cannot be "
+                     "checked automatically: read the image.")
+    kin = []
+    for rid in _tree_relatives(fam, person.id):
+        for lid, rec_name in pr.names.items():
+            if rec_name and nm.best_match(rec_name, fam.people[rid].names).level in ("exact", "variant"):
+                kin.append((lid, fam.people[rid].name))
+                break
+    if kin:
+        kin_ids = {lid for lid, _ in kin}
+        linked = set()
+        for child, ps in pr.parents_of.items():
+            if kin_ids & set(ps) or child in kin_ids:
+                linked |= set(ps) | {child}
+        for a, b in pr.couples:
+            if a in kin_ids or b in kin_ids:
+                linked |= {a, b}
+        linked -= kin_ids
+        blank = [x for x in linked if not pr.names.get(x, "").strip()]
+        named = [x for x in linked if pr.names.get(x, "").strip()]
+        if blank:
+            hint = "the entry that should be them has no name in the index"
+        elif named:
+            cand = max(named, key=lambda x: nm.best_match(pr.names[x], person.names).score)
+            hint = f"they are probably the person indexed as '{pr.names[cand]}'"
+        else:
+            hint = "they may be in the entry without being indexed"
+        return Issue("warning", "source-name-not-indexed", person.id,
+                     f"Attached record {what} does not give this person's name, but it names "
+                     f"their relative(s) {', '.join(n for _, n in kin)}: {hint}. Check the "
+                     "image; the index may be wrong.", penalty=0.5)
+    blank_any = any(not v.strip() for v in pr.names.values())
+    return Issue("error", "source-other-person", person.id,
+                 f"Attached record {what} does not mention this person by any known name, nor "
+                 "any of their parents, spouses or children: may belong to someone else."
+                 + (" (One person in the record has no name in the index.)" if blank_any else ""),
+                 penalty=2)
 
 
 def cross_person_checks(fam: Family, evals: dict[str, list[SourceEval]]) -> list[Issue]:
