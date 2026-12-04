@@ -8,6 +8,7 @@ from typing import Callable
 
 from .checks import (Issue, SourceEval, check_family, cross_person_checks, evaluate_sources,
                      missing_fact_sources)
+from .client import AuthError
 from .leads import Lead, build_leads, parse_hints
 from .model import Family, gather_family, load_sources
 from .ocr import OcrResult, ocr_image
@@ -45,7 +46,7 @@ def run_audit(client, pid: str, opt: Options, log: Callable[[str], None] = print
         [s for s, _ in fam.siblings] if opt.sibling_sources else [])))
     for i, x in enumerate(to_source, 1):
         log(f"  sources {i}/{len(to_source)}: {fam.people[x].name}")
-        load_sources(client, fam.people[x])
+        load_sources(client, fam.people[x], log=log)
 
     issues = check_family(fam)
     evals: dict[str, list[SourceEval]] = {}
@@ -96,11 +97,15 @@ def run_audit(client, pid: str, opt: Options, log: Callable[[str], None] = print
               for x in fam.scored_ids}
     hints: dict[str, list[tuple[str, str]]] = {}
     if opt.hints:
+        log("  record hints...")
         for x in fam.scored_ids:
             if not fam.people[x].living:
                 try:
                     hints[x] = parse_hints(client.record_hints(x))
-                except Exception:
+                except AuthError:
+                    raise          # an expired token must stop the run, not hide as "no hints"
+                except Exception as e:
+                    log(f"  hints for {fam.people[x].name} unavailable: {e}")
                     hints[x] = []
     leads = build_leads(fam, evals, hints, child_link_docs)
     issues.sort(key=lambda i: i.sort_key)

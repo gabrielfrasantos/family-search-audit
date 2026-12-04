@@ -28,7 +28,7 @@ DEVOTIONAL = {"jesus", "conceicao", "rosario", "nascimento", "assumpcao", "assun
 
 # Abbreviation -> expansion(s). Keys are accent-free, lower-case, without dots.
 ABBREV: dict[str, tuple[str, ...]] = {
-    "domos": ("domingos",), "doms": ("domingos",), "dom": ("domingos",), "dos.": ("domingos",),
+    "domos": ("domingos",), "doms": ("domingos",), "dom": ("domingos",),
     "pera": ("pereira",), "pra": ("pereira",), "perra": ("pereira",), "pr": ("pereira",),
     "inca": ("ignacia",), "igna": ("ignacia",), "ignca": ("ignacia",), "ign": ("ignacia",),
     "inaca": ("ignacia",), "ignco": ("ignacio",), "inco": ("ignacio",),
@@ -37,21 +37,21 @@ ABBREV: dict[str, tuple[str, ...]] = {
     "frca": ("francisca",), "franca": ("francisca", "franca"),
     "joze": ("jose",), "jo": ("jose", "joao"), "joaqm": ("joaquim",), "joaqa": ("joaquina",),
     "mel": ("manoel",), "manl": ("manoel",), "mal": ("manoel",), "mnel": ("manoel",),
-    "ma": ("maria",), "mª": ("maria",), "mar": ("maria",),
+    "ma": ("maria",), "mar": ("maria",),
     "stos": ("santos",), "sto": ("santo",), "sta": ("santa",), "s": ("sao", "santa"),
     "roiz": ("rodrigues",), "rodz": ("rodrigues",), "rz": ("rodrigues",), "roz": ("rodrigues",),
-    "glz": ("goncalves",), "glz.": ("goncalves",), "gls": ("goncalves",), "gonz": ("goncalves",),
+    "glz": ("goncalves",), "gls": ("goncalves",), "gonz": ("goncalves",),
     "frz": ("fernandes",), "fernz": ("fernandes",), "fz": ("fernandes",),
     "mz": ("martins",), "mrz": ("martins",), "mns": ("martins",),
     "alz": ("alvares", "alves"), "alvz": ("alvares",), "alvs": ("alves",),
     "lopz": ("lopes",), "lz": ("lopes", "luiz"), "dias": ("dias",),
     "conceicam": ("conceicao",), "concam": ("conceicao",), "concm": ("conceicao",),
-    "conceicm": ("conceicao",), "concao": ("conceicao",), "concª": ("conceicao",),
+    "conceicm": ("conceicao",), "concao": ("conceicao",), "conca": ("conceicao",),
     "nasco": ("nascimento",), "nascto": ("nascimento",), "nascimto": ("nascimento",),
     "assumpcam": ("assumpcao",), "assumpm": ("assumpcao",),
     "silvra": ("silveira",), "carvo": ("carvalho",), "carvalo": ("carvalho",),
     "olivra": ("oliveira",), "olra": ("oliveira",), "teixra": ("teixeira",),
-    "ferra": ("ferreira",), "ferrª": ("ferreira",), "ribro": ("ribeiro",), "moreyra": ("moreira",),
+    "ferra": ("ferreira",), "ribro": ("ribeiro",), "moreyra": ("moreira",),
     "marga": ("margarida",), "margda": ("margarida",), "gertes": ("gertrudes",),
     "thereza": ("teresa",), "tereza": ("teresa",), "luis": ("luiz",), "luz": ("luz",),
     "bento": ("bento",), "bernardo": ("bernardo",), "bernardino": ("bernardino",),
@@ -64,7 +64,7 @@ ABBREV: dict[str, tuple[str, ...]] = {
 _REVERSE: dict[str, list[str]] = {}
 for _k, _vals in ABBREV.items():
     for _v in _vals:
-        if _k != _v and len(_k) >= 2 and not _k.endswith("."):
+        if _k != _v and len(_k) >= 2:
             _REVERSE.setdefault(_v, []).append(_k)
 
 
@@ -88,7 +88,7 @@ def canon(token: str) -> str:
     t = t.replace("y", "i").replace("ph", "f").replace("th", "t")
     t = t.replace("gn", "n")                    # Ignacia -> Inacia
     t = re.sub(r"c(?=[ei])", "s", t)            # Cecilia / Sesilia
-    t = t.replace("ç", "s").replace("z", "s")   # Souza -> Sousa
+    t = t.replace("z", "s")                     # Souza -> Sousa (ç is already c here)
     t = re.sub(r"g(?=[ei])", "j", t)            # Geronimo -> Jeronimo
     t = t.replace("ei", "e").replace("ou", "o")  # Pereira/Perera, Souza/Soza
     t = re.sub(r"^h", "", t)                    # Hieronimo

@@ -55,9 +55,12 @@ class Persona:
 
     @property
     def event_type(self) -> str:
-        for f in self.principal_facts:
-            if f.type in BIRTH_TYPES + DEATH_TYPES + ("Marriage",):
-                return f.type
+        # Death and marriage records often also carry an (estimated) Birth fact, so the
+        # rarer event types win over Birth whatever their order in the record.
+        types = {f.type for f in self.principal_facts}
+        for t in ("Death", "Burial", "Marriage", "Christening", "Baptism", "Birth"):
+            if t in types:
+                return t
         coll = self.collection.lower()
         for key, t in (("bapt", "Baptism"), ("batis", "Baptism"), ("christ", "Christening"),
                        ("birth", "Birth"), ("nasc", "Birth"), ("marri", "Marriage"),
@@ -190,7 +193,7 @@ class Person:
     living: bool = False
     facts: list[Fact] = field(default_factory=list)
     sources: list[SourceRef] = field(default_factory=list)
-    role: str = ""            # focus | parent | spouse | child | sibling | spouse-parent
+    role: str = ""            # focus | parent | spouse | child | sibling | grandparent | spouse-parent
     loaded_sources: bool = False
 
     @property
@@ -217,8 +220,11 @@ class Person:
 
     @property
     def death(self) -> Optional[FuzzyDate]:
-        f = self.fact("Death") or self.fact("Burial")
-        return f.date if f else None
+        for t in DEATH_TYPES:          # a place-only Death must not hide a dated Burial
+            f = self.fact(t)
+            if f and f.date:
+                return f.date
+        return None
 
     @property
     def label(self) -> str:
@@ -275,6 +281,10 @@ class Family:
 
 
 # --- gathering ----------------------------------------------------------------------
+class PersonNotFound(RuntimeError):
+    pass
+
+
 def _rels_parents(data: Optional[dict]) -> list[tuple[str, list[str]]]:
     out = []
     for r in (data or {}).get("childAndParentsRelationships", []) or []:
@@ -300,22 +310,36 @@ def gather_family(client, pid: str, with_siblings: bool = True,
 
     data = client.person(pid)
     if not data:
-        raise SystemExit(f"Person {pid} not found or not accessible.")
+        raise PersonNotFound(f"Person {pid} not found or not accessible.")
     focus = Person.from_gx(data, pid)
     focus.role = "focus"
     fam = Family(focus=focus, people={pid: focus})
     log(f"Focus: {focus.label}")
 
+    def add_parents_of(child_id: str, role: str) -> list[str]:
+        """Record (and load) the tree parents of child_id. Returns the parent ids."""
+        sets = [ps for c, ps in _rels_parents(client.parents(child_id)) if c == child_id]
+        found: list[str] = []
+        for ps in sets:
+            for x in ps:
+                if x not in found and load(x, role):
+                    found.append(x)
+        if found:
+            fam.parents_of[child_id] = sorted(set(fam.parents_of.get(child_id, []) + found))
+        return found
+
     # parents (may be several parent sets)
-    for child, ps in _rels_parents(client.parents(pid)):
-        if child != pid:
-            continue
+    sets = [ps for c, ps in _rels_parents(client.parents(pid)) if c == pid]
+    for ps in sets:
         fam.parents_of[pid] = sorted(set(fam.parents_of.get(pid, []) + ps))
         for x in ps:
             if x not in fam.parents and load(x, "parent"):
                 fam.parents.append(x)
-    if len([r for r in _rels_parents(client.parents(pid)) if r[0] == pid]) > 1:
+    if len(sets) > 1:
         fam.notes.append("The focus person has more than one set of parents in the tree.")
+    # grandparents: needed to judge the parents' own parent link and records
+    for par in fam.parents:
+        add_parents_of(par, "grandparent")
 
     # spouses + marriages
     sp = client.spouses(pid) or {}
@@ -329,34 +353,49 @@ def gather_family(client, pid: str, with_siblings: bool = True,
             continue
         marriage = next((Fact.from_gx(f) for f in r.get("facts", []) or []
                          if short_type(f.get("type", "")) == "Marriage"), None)
+        if any(c.spouse_id == other for c in fam.couples):
+            continue
         fam.couples.append(Couple(other, marriage))
-        for child, ps in _rels_parents(client.parents(other)):
-            if child == other:
-                fam.parents_of[other] = sorted(set(fam.parents_of.get(other, []) + ps))
+        add_parents_of(other, "spouse-parent")
 
     # children
+    child_index: dict[str, int] = {}
     for child, ps in _rels_parents(client.children(pid)):
-        if child and child != pid and load(child, "child"):
+        if not child or child == pid:
+            continue
+        if child in child_index:   # same child in several parent sets: merge, do not repeat
+            i = child_index[child]
+            fam.children[i] = (child, sorted(set(fam.children[i][1] + ps)))
+        elif load(child, "child"):
+            child_index[child] = len(fam.children)
             fam.children.append((child, ps))
-            fam.parents_of[child] = sorted(set(fam.parents_of.get(child, []) + ps))
+        else:
+            continue
+        fam.parents_of[child] = sorted(set(fam.parents_of.get(child, []) + ps))
 
     # siblings: children of each parent
     if with_siblings and fam.parents:
-        seen = {pid}
+        sib_index: dict[str, int] = {}
         for par in fam.parents:
             for child, ps in _rels_parents(client.children(par)):
-                if child in seen or not child:
+                if not child or child == pid:
                     continue
-                seen.add(child)
-                if load(child, "sibling"):
+                if child in sib_index:
+                    i = sib_index[child]
+                    fam.siblings[i] = (child, sorted(set(fam.siblings[i][1] + ps)))
+                elif load(child, "sibling"):
+                    sib_index[child] = len(fam.siblings)
                     fam.siblings.append((child, ps))
-                    fam.parents_of[child] = sorted(set(fam.parents_of.get(child, []) + ps))
+                else:
+                    continue
+                fam.parents_of[child] = sorted(set(fam.parents_of.get(child, []) + ps))
     log(f"Loaded {len(fam.parents)} parents, {len(fam.couples)} spouses, "
         f"{len(fam.children)} children, {len(fam.siblings)} siblings")
     return fam
 
 
-def load_sources(client, person: Person, read_personas: bool = True) -> None:
+def load_sources(client, person: Person, read_personas: bool = True,
+                 log: Callable[[str], None] = lambda _m: None) -> None:
     data = client.sources(person.id) or {}
     descs = {d.get("id"): d for d in data.get("sourceDescriptions", []) or []}
     refs = []
@@ -365,6 +404,9 @@ def load_sources(client, person: Person, read_personas: bool = True) -> None:
             refs = p.get("sources", []) or refs
     if not refs:  # some responses only list descriptions
         refs = [{"descriptionId": k} for k in descs]
+    n_rec = sum(1 for r in refs if "1:1:" in (descs.get(r.get("descriptionId") or (
+        r.get("description", "") or "").lstrip("#"), {}).get("about", "") or ""))
+    read = 0
     for ref in refs:
         did = ref.get("descriptionId") or (ref.get("description", "") or "").lstrip("#")
         d = descs.get(did, {})
@@ -377,6 +419,9 @@ def load_sources(client, person: Person, read_personas: bool = True) -> None:
         )
         if read_personas and s.persona_ark:
             pdata = client.persona(s.persona_ark.split(":", 2)[-1])
+            read += 1
+            if n_rec >= 10 and read % 10 == 0:
+                log(f"      read {read}/{n_rec} indexed records of {person.name}")
             if pdata:
                 s.persona = Persona.from_gx(s.persona_ark, pdata)
         s.kind = classify_source(s)
