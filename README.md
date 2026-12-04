@@ -3,7 +3,8 @@
 > Read-only FamilySearch tree auditor that scores how well each ancestor is documented, flags impossible dates and suspicious links, matches old Portuguese name spellings, and suggests where to search next.
 
 Read-only audit of a person in your **FamilySearch** Family Tree and their direct relatives
-(parents, spouses, children, siblings). It produces a readable HTML report with:
+(parents, spouses, children, siblings), or of a **whole ancestor tree**, generation by
+generation (see [Whole tree](#whole-ancestor-tree)). It produces a readable HTML report with:
 
 - **Score 0–10 per person**: Document (0–4) + Consistency (0–4) + Parent link (0–2)
 - **Date consistency**: parent too young/old (e.g. a father aged 5), child born after a
@@ -91,13 +92,54 @@ python -m fsaudit L27G-L7Y --ocr --ocr-max 10 --open
 | `--no-siblings` | skip siblings |
 | `--sibling-sources` | also read siblings' sources (they are always checked for dates/duplicates) |
 | `--out DIR` | report folder (default `reports/`) |
-| `--refresh` | ignore the 24 h cache and fetch everything again |
+| `--ocr-width PX` | image width used for OCR (default 2600) |
+| `--no-hints` | skip FamilySearch record hints |
+| `--cache DIR` | API cache folder (default `.fscache/`) |
+| `--refresh` | ignore answers cached before this run and fetch everything again |
 | `--offline` | use only cached answers (no network) |
 | `--delay S` | pause between API calls (default 0.4 s; be polite) |
 | `--open` | open the HTML report in your browser |
+| `--tree` | audit the whole ancestor tree (see below) |
+| `--from-gen N` / `--to-gen M` | generations to audit in a tree run |
+| `--resume` | continue a stopped tree run |
 
 Output: `reports/audit_<ID>_<date>.html` (main report), a Markdown copy, and the downloaded
 images in `reports/images/`. API answers are cached in `.fscache/` for 24 hours.
+
+### Whole ancestor tree
+
+Generation 1 is the person you give, 2 their parents, 3 the grandparents, and so on.
+Every ancestor in the chosen generations is audited as the focus of their own family group
+(with their parents, spouses, children and siblings), exactly like the single-person audit.
+
+```bash
+python -m fsaudit L27G-L7Y --tree                         # everything, to the end of the tree
+python -m fsaudit L27G-L7Y --tree --to-gen 6              # the person up to the 4x-great-grandparents
+python -m fsaudit L27G-L7Y --tree --from-gen 4            # great-grandparents and everyone above
+python -m fsaudit L27G-L7Y --tree --from-gen 3 --to-gen 5 # only generations 3, 4 and 5
+```
+
+(`--from-gen`, `--to-gen` and `--resume` imply `--tree`.)
+
+- **Progress** is printed with a timestamp as it goes: the pedigree walk per generation, then
+  `[12/85 · gen 5 · #18] auditing …` for each ancestor, each step of its audit, the time it took,
+  and an estimate of the time left. Waits (rate limits, network retries) are announced too, so a
+  quiet console never means a stuck run. Everything is also written to
+  `reports/tree_<ID>/audit.log`.
+- **It can take hours.** That is fine: each finished ancestor is saved right away in
+  `reports/tree_<ID>/` and the overall report is refreshed every 5 ancestors.
+- **Token expiry:** if FamilySearch rejects the token mid-run, the script asks you to paste a
+  fresh one and carries on. If you press Enter (or it is not running in a terminal), it stops,
+  writes the report so far and prints the command to continue, which is the same command plus
+  `--resume`. Ctrl+C also stops cleanly and can be resumed.
+- **One broken ancestor** (unreadable, deleted, unexpected answer) is reported as failed and the
+  run continues; `--resume` retries the failed ones.
+
+Output: `reports/tree_<ID>.html` (and `.md`): average score, completeness per generation
+(ancestors found / possible), each ancestor with Ahnentafel number (father 2n, mother 2n+1;
+several numbers = pedigree collapse), score and problems, all findings about those ancestors
+listed once, and their research leads. Each ancestor links to their full family audit page in
+`reports/tree_<ID>/`.
 
 ## 4. How the score works
 
@@ -105,7 +147,7 @@ images in `reports/images/`. API answers are cached in `.fscache/` for 24 hours.
 |---|---|
 | **Document** | 4 = two primary records about the person (one as main person) · 3 = one as main person + another source · 2 = one primary record · 1 = only trees/compilations/citations · 0 = nothing |
 | **Consistency** | starts at 4, minus penalties: impossible ages −2, record of another person −2, siblings married −2, date conflict with a record −1, unsourced birth/death −0.5 each … |
-| **Parent link** | 2 = a record names the tree parents (own baptism/marriage, or a child's baptism attached to the parent) · 1 = parents linked without proof · 0 = no parents |
+| **Parent link** | 2 = a record names the tree parents (the person's own baptism/marriage, or their baptism attached to one of the parents) · 1 = parents linked without proof · 0 = no parents |
 
 9–10 Proven · 7–8.9 Probable (strong) · 5–6.9 Probable · 3–4.9 Hypothesis · <3 Weak.
 Family score = weighted mean (focus ×3, parents and spouses ×2, children ×1).

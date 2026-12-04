@@ -11,7 +11,8 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Any, Optional
+from email.utils import parsedate_to_datetime
+from typing import Any, Callable, Optional
 
 import requests
 
@@ -26,23 +27,50 @@ class AuthError(RuntimeError):
 
 class FamilySearchClient:
     def __init__(self, token: Optional[str], cache_dir: str | Path = ".fscache",
-                 delay: float = 0.4, offline: bool = False, max_age_hours: float = 24.0):
+                 delay: float = 0.4, offline: bool = False, max_age_hours: float = 24.0,
+                 refresh: bool = False, log: Callable[[str], None] = lambda _m: None):
         self.token = (token or "").strip()
         self.cache = Path(cache_dir)
         self.cache.mkdir(parents=True, exist_ok=True)
         self.delay = delay
         self.offline = offline
         self.max_age = max_age_hours * 3600
+        # --refresh: ignore what was cached *before* this run, but still reuse answers
+        # fetched during it (the same person is asked for several times in one audit).
+        self.refresh = refresh
+        self._written: set[Path] = set()
+        self.log = log
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": UA})
-        if self.token:
-            self.session.headers["Authorization"] = f"Bearer {self.token}"
-            self.session.cookies.set("fssessionid", self.token, domain=".familysearch.org")
+        self.set_token(self.token)
         self._last = 0.0
         self.calls = 0
         self.cache_hits = 0
 
+    def set_token(self, token: str) -> None:
+        """Use a new session token (e.g. after the old one expired mid-run)."""
+        self.token = (token or "").strip()
+        if self.token:
+            self.session.headers["Authorization"] = f"Bearer {self.token}"
+            self.session.cookies.set("fssessionid", self.token, domain=".familysearch.org")
+
     # -- low level -------------------------------------------------------------------
+    def _fresh(self, cp: Path) -> bool:
+        if not cp.exists():
+            return False
+        if self.offline or cp in self._written:
+            return True
+        if self.refresh:
+            return False
+        return time.time() - cp.stat().st_mtime < self.max_age
+
+    def _store(self, cp: Path, data: bytes) -> None:
+        """Atomic write: an interrupted run must never leave a half-written cache file."""
+        tmp = cp.with_suffix(cp.suffix + ".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, cp)
+        self._written.add(cp)
+
     def _cache_path(self, key: str, ext: str = "json") -> Path:
         h = hashlib.sha1(key.encode()).hexdigest()[:20]
         return self.cache / f"{h}.{ext}"
@@ -56,15 +84,29 @@ class FamilySearchClient:
     def _request(self, url: str, accept: str, binary: bool = False) -> requests.Response:
         if not self.token:
             raise AuthError("No token. Set FS_TOKEN or use --token (see README).")
-        for attempt in range(5):
+        attempts = 6
+        for attempt in range(attempts):
             self._throttle()
             self.calls += 1
-            r = self.session.get(url, headers={"Accept": accept}, timeout=60)
-            if r.status_code == 429:
-                time.sleep(float(r.headers.get("Retry-After", 10)))
+            try:
+                r = self.session.get(url, headers={"Accept": accept}, timeout=60)
+            except (requests.ConnectionError, requests.Timeout) as e:
+                if attempt == attempts - 1:
+                    raise
+                wait = min(120, 5 * 2 ** attempt)
+                self.log(f"    network problem ({type(e).__name__}); retrying in {wait}s "
+                         f"(attempt {attempt + 2}/{attempts})")
+                time.sleep(wait)
                 continue
-            if r.status_code in (500, 502, 503, 504):
-                time.sleep(2 ** attempt)
+            if r.status_code == 429 and attempt < attempts - 1:
+                wait = _retry_after(r.headers.get("Retry-After"), 10)
+                self.log(f"    FamilySearch asks to slow down (429); waiting {wait:.0f}s")
+                time.sleep(wait)
+                continue
+            if r.status_code in (500, 502, 503, 504) and attempt < attempts - 1:
+                wait = min(120, 2 ** (attempt + 1))
+                self.log(f"    server error {r.status_code}; retrying in {wait}s")
+                time.sleep(wait)
                 continue
             if r.status_code == 401:
                 raise AuthError("FamilySearch rejected the token (401). It has probably "
@@ -77,33 +119,39 @@ class FamilySearchClient:
         """GET a JSON resource. Returns None for 204/404/403 (missing or restricted)."""
         url = path if path.startswith("http") else BASE + path
         cp = self._cache_path(url + accept)
-        if cp.exists() and (self.offline or time.time() - cp.stat().st_mtime < self.max_age):
-            self.cache_hits += 1
-            data = json.loads(cp.read_text(encoding="utf-8"))
-            return data or None
+        if self._fresh(cp):
+            try:
+                data = json.loads(cp.read_text(encoding="utf-8"))
+                self.cache_hits += 1
+                return data or None
+            except (OSError, ValueError):
+                pass       # unreadable cache entry: fetch again
         if self.offline:
             return None
         r = self._request(url, accept)
         if r.status_code in (204, 403, 404, 410):
-            cp.write_text("{}", encoding="utf-8")
+            self._store(cp, b"{}")
             return None
         r.raise_for_status()
         data = r.json()
-        cp.write_text(json.dumps(data), encoding="utf-8")
+        self._store(cp, json.dumps(data).encode("utf-8"))
         return data
 
     def get_bytes(self, url: str, accept: str = "image/jpeg") -> Optional[bytes]:
+        """Binary resources (images, tiles) do not change: cached without expiry.
+        Only permanent refusals are cached as empty; transient failures are retried next time."""
         cp = self._cache_path(url, "bin")
-        if cp.exists():
+        if cp.exists() and (not self.refresh or self.offline or cp in self._written):
             self.cache_hits += 1
             return cp.read_bytes() or None
         if self.offline:
             return None
         r = self._request(url, accept, binary=True)
         if r.status_code != 200:
-            cp.write_bytes(b"")
+            if r.status_code in (204, 403, 404, 410):
+                self._store(cp, b"")
             return None
-        cp.write_bytes(r.content)
+        self._store(cp, r.content)
         return r.content
 
     def get_text(self, url: str, accept: str = "application/xml") -> Optional[str]:
@@ -137,6 +185,20 @@ class FamilySearchClient:
             f"/platform/tree/persons/{pid}/matches?collection="
             "https://familysearch.org/platform/collections/records",
             accept="application/x-gedcomx-atom+json")
+
+
+def _retry_after(value: Optional[str], default: float) -> float:
+    """Retry-After is either seconds or an HTTP date."""
+    if not value:
+        return default
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
+    except Exception:
+        return default
 
 
 def load_token(cli_token: Optional[str]) -> Optional[str]:

@@ -2,14 +2,53 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import sys
 import webbrowser
+from datetime import datetime
 from pathlib import Path
+from typing import Callable, Optional
 
 from .audit import Options, run_audit
 from .client import AuthError, FamilySearchClient, load_token
+from .model import PersonNotFound
 from .ocr import available_engines
-from .report import write_reports
+from .report import write_family_page, write_reports, write_tree_reports
+from .tree import Stopped, TreeOptions, run_tree_audit
+
+
+def make_logger(log_file: Optional[Path] = None) -> Callable[[str], None]:
+    """Timestamped progress lines on the console (and in a log file, if given), flushed at
+    once so a long run never looks stuck."""
+    fh = None
+    if log_file:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(log_file, "a", encoding="utf-8")
+
+    def log(msg: str) -> None:
+        line = f"{datetime.now():%H:%M:%S} {msg}"
+        try:
+            print(line, flush=True)
+        except OSError:
+            pass       # console gone (closed window, broken pipe): keep going, the file has it
+        if fh:
+            fh.write(f"{datetime.now():%Y-%m-%d} {line}\n")
+            fh.flush()
+    return log
+
+
+def ask_token() -> Optional[str]:
+    """Ask for a fresh token when the old one expires mid-run (interactive terminals only)."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return None
+    print("\nThe FamilySearch token expired. Log in again in your browser, copy a fresh "
+          "'fssessionid' cookie and paste it here (input is hidden).\nPress Enter without "
+          "a token to stop; progress is saved and you can continue later with --resume.",
+          flush=True)
+    try:
+        return getpass.getpass("New token: ").strip() or None
+    except (EOFError, KeyboardInterrupt):
+        return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -19,6 +58,19 @@ def main(argv: list[str] | None = None) -> int:
                     "date consistency, suspicious links, name variants and research leads. "
                     "Read-only: nothing is changed in your tree.")
     ap.add_argument("person_id", help="FamilySearch ID, e.g. L27G-L7Y")
+    tg = ap.add_argument_group(
+        "whole ancestor tree",
+        "Generation 1 is PERSON_ID, 2 the parents, 3 the grandparents... Every ancestor in "
+        "the chosen generations is audited with their family group. Long runs are saved as "
+        "they go: if stopped, rerun the same command with --resume.")
+    tg.add_argument("--tree", action="store_true",
+                    help="audit the whole ancestor tree instead of one family group")
+    tg.add_argument("--from-gen", type=int, default=1, metavar="N",
+                    help="first generation to audit (default 1 = the person)")
+    tg.add_argument("--to-gen", type=int, default=None, metavar="M",
+                    help="last generation to audit (default: until the end of the tree)")
+    tg.add_argument("--resume", action="store_true",
+                    help="continue an interrupted --tree run, skipping ancestors already audited")
     ap.add_argument("--token", help="fssessionid from your browser (or set FS_TOKEN / .fstoken)")
     ap.add_argument("--out", default="reports", help="output folder (default: reports)")
     ap.add_argument("--ocr", action="store_true", help="download record images and run OCR")
@@ -35,6 +87,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--delay", type=float, default=0.4, help="seconds between API calls")
     ap.add_argument("--open", action="store_true", help="open the HTML report when done")
     a = ap.parse_args(argv)
+    if (a.from_gen != 1 or a.to_gen is not None or a.resume) and not a.tree:
+        a.tree = True          # choosing generations only makes sense for a tree run
+    if a.from_gen < 1:
+        ap.error("--from-gen must be 1 or more")
+    if a.to_gen is not None and a.to_gen < a.from_gen:
+        ap.error("--to-gen must be at least --from-gen")
     for stream in (sys.stdout, sys.stderr):   # Windows consoles and accented names
         try:
             stream.reconfigure(errors="replace")
@@ -47,25 +105,33 @@ def main(argv: list[str] | None = None) -> int:
               "  set FS_TOKEN=...      (Windows cmd)   or   $env:FS_TOKEN='...' (PowerShell)\n"
               "  export FS_TOKEN=...   (macOS/Linux)\nSee README.md.", file=sys.stderr)
         return 2
+    pid = a.person_id.strip().upper()
+    out = Path(a.out)
+    log = make_logger(out / f"tree_{pid}" / "audit.log" if a.tree else None)
     client = FamilySearchClient(token or "offline", a.cache, delay=a.delay, offline=a.offline,
-                                max_age_hours=0 if a.refresh else 24)
+                                refresh=a.refresh, log=log)
     if a.ocr:
         eng = available_engines()
-        print("OCR engines available:", ", ".join(f"{k} ({v})" for k, v in eng.items()) or "none")
+        log("OCR engines available: " + (", ".join(f"{k} ({v})" for k, v in eng.items()) or "none"))
+    opt = Options(siblings=not a.no_siblings, sibling_sources=a.sibling_sources, ocr=a.ocr,
+                  ocr_engine=a.ocr_engine, ocr_max=a.ocr_max, ocr_width=a.ocr_width,
+                  image_dir=out / "images", hints=not a.no_hints)
     try:
         if not a.offline:
             me = client.current_user()
             if me:
                 u = (me.get("users") or [{}])[0]
-                print(f"Logged in as {u.get('displayName') or u.get('contactName') or 'user'}")
-        res = run_audit(client, a.person_id.upper(), Options(
-            siblings=not a.no_siblings, sibling_sources=a.sibling_sources, ocr=a.ocr,
-            ocr_engine=a.ocr_engine, ocr_max=a.ocr_max, ocr_width=a.ocr_width,
-            image_dir=Path(a.out) / "images", hints=not a.no_hints))
+                log(f"Logged in as {u.get('displayName') or u.get('contactName') or 'user'}")
+        if a.tree:
+            return _run_tree(a, client, pid, opt, out, log, argv)
+        res = run_audit(client, pid, opt, log=log)
     except AuthError as e:
         print(f"Authentication problem: {e}", file=sys.stderr)
         return 3
-    html_p, md_p = write_reports(res, Path(a.out))
+    except PersonNotFound as e:
+        print(str(e), file=sys.stderr)
+        return 4
+    html_p, md_p = write_reports(res, out)
     print(f"\nFamily score {res.family_score}/10 · {sum(i.severity == 'error' for i in res.issues)} "
           f"problems · {len(res.leads)} leads")
     print(f"Report: {html_p.resolve()}\nMarkdown: {md_p.resolve()}")
@@ -75,5 +141,51 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+def _resume_command(argv: Optional[list[str]]) -> str:
+    """The same command line plus --resume, without the token (never print secrets)."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    clean, skip = [], False
+    for x in args:
+        if skip:
+            skip = False
+            continue
+        if x == "--token":
+            skip = True
+            continue
+        if x.startswith("--token="):
+            continue
+        clean.append(x)
+    if "--resume" not in clean:
+        clean.append("--resume")
+    return "python -m fsaudit " + " ".join(clean)
+
+
+def _run_tree(a, client, pid: str, opt: Options, out: Path, log, argv) -> int:
+    index: dict[str, Path] = {}
+
+    def write_index(tr) -> None:
+        index["html"], index["md"] = write_tree_reports(tr)
+
+    resume_cmd = _resume_command(argv)
+    code = 0
+    try:
+        tr = run_tree_audit(client, pid, opt, TreeOptions(a.from_gen, a.to_gen, a.resume), out,
+                            log=log, ask_token=None if a.offline else ask_token,
+                            write_family_page=write_family_page, write_index=write_index)
+    except Stopped as e:
+        tr = e.result
+        code = 3 if e.kind == "auth" else 130
+        log(f"Stopped: {e}")
+        log(f"{len(tr.summaries)} ancestors done, {len(tr.pending)} to go. To continue:\n    {resume_cmd}")
+    if tr.failed:
+        log(f"{len(tr.failed)} ancestors failed; rerun with --resume to retry them:")
+        for k, v in tr.failed.items():
+            log(f"    {k}: {v}")
+    if "html" in index:
+        log(f"Tree report: {index['html'].resolve()}")
+        log(f"Markdown:    {index['md'].resolve()}")
+        log(f"Family pages and log: {tr.tree_dir.resolve()}")
+        if a.open:
+            webbrowser.open(index["html"].resolve().as_uri())
+    log(f"API calls: {client.calls}, cache hits: {client.cache_hits}")
+    return code

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "family-search-audit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Read-only FamilySearch tree auditor: documentation scores, date and relationship checks, name variants and research leads"
 readme = "README.md"
 requires-python = ">=3.10"

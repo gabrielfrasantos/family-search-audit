@@ -102,16 +102,22 @@ def build_leads(fam: Family, evals: dict[str, list[SourceEval]], hints: dict[str
                               "No parents in the tree. Marriage and baptism records are the usual "
                               "way back; check the baptisms of all children too (godparents are "
                               "often relatives).", _search_links(p, "birth", year, place)))
-        is_couple_member = pid == fam.focus.id or pid in fam.spouses
-        if is_couple_member and "Marriage" not in covered:
-            sp = fam.spouses[0] if pid == fam.focus.id and fam.spouses else fam.focus.id
-            spouse_name = P[sp].name if sp in P else ""
-            mf = next((c.marriage for c in fam.couples if c.marriage), None)
-            leads.append(Lead(pid, 2, f"Find the marriage record of {p.name}",
-                              "Marriage entries name the couple's parents and where each came "
-                              "from: often the key to the next generation.",
-                              _search_links(p, "marriage", mf.date.year if mf and mf.date else None,
-                                            mf.place if mf else "", spouse=spouse_name)))
+        # one marriage lead per couple, each with its own spouse and marriage fact
+        if pid == fam.focus.id:
+            couples = [(c.spouse_id, c.marriage) for c in fam.couples] or [("", None)]
+        elif pid in fam.spouses:
+            couples = [(fam.focus.id, c.marriage) for c in fam.couples if c.spouse_id == pid]
+        else:
+            couples = []
+        if couples and "Marriage" not in covered:
+            for sp, mf in couples:
+                spouse_name = P[sp].name if sp in P else ""
+                leads.append(Lead(pid, 2, f"Find the marriage record of {p.name}"
+                                  + (f" and {spouse_name}" if spouse_name else ""),
+                                  "Marriage entries name the couple's parents and where each came "
+                                  "from: often the key to the next generation.",
+                                  _search_links(p, "marriage", mf.date.year if mf and mf.date else None,
+                                                mf.place if mf else "", spouse=spouse_name)))
         d = p.fact("Death", "Burial")
         if not d and "Death" not in covered and (not year or year < 1930):
             leads.append(Lead(pid, 3, f"Find the death/burial of {p.name}",

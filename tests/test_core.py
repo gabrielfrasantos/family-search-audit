@@ -130,3 +130,68 @@ def test_report_renders(result, tmp_path: Path):
     html = render_html(result)
     assert "Domingos Pereira dos Santos" in html and "spouses-are-siblings" in html
     assert render_markdown(result).startswith("# Tree audit")
+
+
+# ---------------------------------------------------------------- regressions
+from fsaudit.model import Person, Persona  # noqa: E402
+
+from .fake import gx_fact, gx_person  # noqa: E402
+
+
+def test_parents_of_focus_have_their_own_parents_loaded():
+    c = domingos_family()
+    c.add(gx_person("GP-1", "Antonio Pereira", "Male"))
+    c.add(gx_person("GP-2", "Joana Maria", "Female"))
+    c.child_of("XXXX-001", "GP-1", "GP-2")
+    r = run_audit(c, "L27G-L7Y", Options(hints=False), log=lambda *_: None)
+    assert r.scores["XXXX-001"].link == 1               # was 0: "no parents in tree"
+    assert not any(l.title.startswith("Identify the parents of Manoel") for l in r.leads)
+    assert r.scores["XXXX-002"].link == 0               # really has no parents
+
+
+def test_child_in_two_parent_sets_is_not_its_own_duplicate():
+    c = domingos_family()
+    c.child_of("G9BL-NCH", "L27G-L7Y")
+    r = run_audit(c, "L27G-L7Y", Options(hints=False), log=lambda *_: None)
+    assert [x for x, _ in r.family.children].count("G9BL-NCH") == 1
+    assert not [i for i in r.issues if i.person_id == i.related_id]
+
+
+def test_place_only_death_does_not_hide_dated_burial():
+    p = Person.from_gx({"persons": [gx_person("Z", "Z Z", "Male", [
+        gx_fact("Death", place="Lisboa"), gx_fact("Burial", "1850", "+1850")])]}, "Z")
+    assert p.death.year == 1850
+
+
+def test_marriage_record_event_type_not_birth():
+    from .fake import persona
+    pr = Persona.from_gx("1:1:X", persona(("p", "Jose Silva", "Male", [
+        gx_fact("Birth", "1800", "A+1800"), gx_fact("Marriage", "1825", "+1825")])))
+    assert pr.event_type == "Marriage"
+
+
+def test_marriage_lead_per_spouse():
+    c = domingos_family()
+    c.add(gx_person("SP-2", "Joana Rosa", "Female"))
+    c.marry("L27G-L7Y", "SP-2", gx_fact("Marriage", "1830", "+1830", "Pouso Alegre"))
+    r = run_audit(c, "L27G-L7Y", Options(hints=False), log=lambda *_: None)
+    titles = [l.title for l in r.leads if l.person_id == "L27G-L7Y" and "marriage" in l.title]
+    assert any("Joana Rosa" in t for t in titles) and any("Ana Inácia" in t for t in titles)
+    sp2 = [l for l in r.leads if l.person_id == "SP-2" and "marriage" in l.title][0]
+    assert "1827" in " ".join(u for _, u in sp2.links)     # her own marriage year (1830 - 3)
+
+
+def test_record_of_namesake_son_is_about_the_son():
+    """Baptism of Domingos Jr. names his father Domingos Pereira: still about the son."""
+    from fsaudit.audit import run_audit as ra
+    from .fake import FakeClient, persona
+    c = FakeClient()
+    c.add(gx_person("SON", "Domingos Pereira", "Male", [gx_fact("Birth", "1800", "+1800")]))
+    c.add(gx_person("DAD", "Domingos Pereira", "Male", [gx_fact("Birth", "1770", "+1770")]))
+    c.child_of("SON", "DAD")
+    c.personas["B1"] = persona(("c", "Domingos", "Male", [gx_fact("Baptism", "1800", "+1800-02-01")]),
+                               [("f", "Domingos Pereira", "Male")], [("ParentChild", "f", "c")])
+    c.source("SON", "S1", "Batismo de Domingos", "https://familysearch.org/ark:/61903/1:1:B1")
+    r = ra(c, "SON", Options(hints=False), log=lambda *_: None)
+    ev = r.evals["SON"][0]
+    assert ev.role == "principal" and "Birth" in ev.covers and ev.names_parents

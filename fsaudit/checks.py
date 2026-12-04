@@ -85,7 +85,8 @@ def check_family(fam: Family) -> list[Issue]:
 
     # 2. parent ages and posthumous births (every parent-child pair in scope)
     pairs = set()
-    for child, ps in fam.children + fam.siblings + [(fam.focus.id, fam.parents_of.get(fam.focus.id, []))]:
+    upward = [(x, fam.parents_of.get(x, [])) for x in [fam.focus.id] + fam.parents + fam.spouses]
+    for child, ps in fam.children + fam.siblings + upward:
         for par in ps:
             if par in P and child in P:
                 pairs.add((par, child))
@@ -141,7 +142,8 @@ def check_family(fam: Family) -> list[Issue]:
             elif age is not None and age < 14:
                 issues.append(Issue("warning", "married-young", who,
                                     f"Only {age:.0f} at marriage ({m}).", penalty=0.5))
-            if p.death and m and p.death.qualifier != "after" and years_between(p.death, m) > 0.05:
+            if p.death and p.death.qualifier != "after" and m.qualifier != "before" and \
+                    years_between(p.death, m) > 0.05:
                 issues.append(Issue(_soft("error", p.death, m), "married-after-death", who,
                                     f"Marriage ({m}) after death ({p.death}).", penalty=2))
         sp = P.get(c.spouse_id)
@@ -252,6 +254,17 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                 m = nm.best_match(rec_name, person.names)
             if best is None or m.score > best.score:
                 best, best_id = m, lid
+        # A son named after his father (or a daughter after her mother) matches the parent's
+        # full name better than the principal's given name. If the principal also matches and
+        # the record's date fits the person's own birth, the record is about the person.
+        if best_id != pr.principal_id and pr.principal_id in pr.names and person.birth:
+            pm = nm.best_match(pr.names[pr.principal_id], person.names)
+            if not pm.ok and ev.event in BIRTH_TYPES:
+                pm = nm.compare_given(pr.names[pr.principal_id], person.name)
+            rec_birth = next((f.date for f in pr.principal_facts
+                              if f.type in BIRTH_TYPES and f.date), None)
+            if pm.ok and rec_birth and abs(years_between(person.birth, rec_birth)) <= 3:
+                best, best_id = pm, pr.principal_id
         ev.match, ev.matched_name = best, pr.names.get(best_id, "")
         ev.role = pr.role_of(best_id) if best and best.ok else "?"
         if not best or not best.ok:
@@ -276,6 +289,8 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                 ev.covers.add("Marriage")
             # dates: record vs tree
             for f in pr.principal_facts:
+                if f.type not in BIRTH_TYPES + DEATH_TYPES + ("Marriage",):
+                    continue   # residence, occupation... legitimately differ between records
                 tf = _tree_fact_for(person, f)
                 if tf and tf.date and f.date:
                     diff = abs(years_between(tf.date, f.date))
@@ -324,13 +339,11 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
             ev.supports_spouse = True
             if ev.event == "Marriage":
                 ev.covers.add("Marriage")
-            rec_par = pr.parents_names(next((k for k, v in pr.names.items() if v == ev.matched_name), ""))
+            rec_par = pr.parents_names(best_id)
             tp = _tree_names(fam, tree_parents)
             if rec_par and tp and any(nm.best_match(n, tp).ok for n in rec_par):
                 ev.names_parents = True
         evals.append(ev)
-
-    # same record attached as principal to two different people in the family
     return evals, issues
 
 
