@@ -180,7 +180,7 @@ def render_html(r: AuditResult) -> str:
         h.append("<h2>Notes</h2><ul>" + "".join(f"<li>{escape(n)}</li>" for n in fam.notes) + "</ul>")
     h.append("""<h2>How to read this</h2><ul class='muted'>
 <li><b>Score</b> = Document (0–4) + Consistency (0–4) + Parent link (0–2). 9–10 Proven · 7–8.9 Probable (strong)
-· 5–6.9 Probable · 3–4.9 Hypothesis · below 3 Weak.</li>
+· 5–6.9 Probable · 3–4.9 Hypothesis · below 3 Weak. People with only trees or compilations as sources are capped at Hypothesis.</li>
 <li><b>Name check</b>: exact / variant (abbreviation or spelling, e.g. “Domos Pera dos Stos”) / weak / single
 (only a given name, common in baptisms) / mismatch (likely another person).</li>
 <li><b>OCR</b> on handwritten parish books is unreliable. “NOT READABLE” means the page must be read by eye;

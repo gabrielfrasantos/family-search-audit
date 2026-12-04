@@ -230,11 +230,14 @@ for 24 hours, so a rerun the same day is much faster.
 
 | Part | Points |
 |---|---|
-| **Document** | 4 = two primary records about the person (one as main person) · 3 = one as main person + another source · 2 = one primary record · 1 = only trees/compilations/citations · 0 = nothing |
-| **Consistency** | starts at 4, minus penalties: impossible ages −2, record of another person −2, siblings married −2, date conflict with a record −1, unsourced birth/death −0.5 each … |
-| **Parent link** | 2 = a record names the tree parents (the person's own baptism/marriage, or their baptism attached to one of the parents) · 1 = parents linked without proof · 0 = no parents |
+| **Document** | 4 = two or more primary records, one with the person as main person · 3 = two or more records in other roles (parent, spouse…), or one as main person + another source · 2 = one primary record · 1 = only trees/compilations/citations · 0 = nothing |
+| **Consistency** | starts at 4, minus a penalty per *kind* of problem (counted once): impossible ages −2, record of another person −2, siblings married −2, date conflict with a record −1, unsourced birth/death −0.5 each … It only counts in full when there is evidence: ×0.5 with Document 1, ×0.25 with Document 0 |
+| **Parent link** | 2 = a record names the tree parents (the person's own baptism/marriage, or their baptism attached to one of the parents) · 1 = parents linked without proof (0.5 without any primary record) · 0 = no parents |
+| **Ceiling** | Document 0–1 can never be above Hypothesis (4.9); Document 2 can never be Proven (8.9) |
 
 9–10 Proven · 7–8.9 Probable (strong) · 5–6.9 Probable · 3–4.9 Hypothesis · <3 Weak.
+Dates are compared at their own precision: a birth recorded as "1692" covers the whole year,
+"about 1800" covers 1798–1802, and a rule fires only if it is broken for every reading.
 Family score = weighted mean (focus ×3, parents and spouses ×2, children ×1).
 
 ## 5. Name variants

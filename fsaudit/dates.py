@@ -58,7 +58,7 @@ class FuzzyDate:
 
     def __str__(self) -> str:
         if self.text:
-            return self.text
+            return " ".join(self.text.split())   # index text sometimes carries padding
         parts = [str(self.year)]
         if self.month:
             parts.insert(0, f"{self.month:02d}")
@@ -155,6 +155,39 @@ def parse_gx_date(date: Optional[dict]) -> Optional[FuzzyDate]:
 
 def years_between(a: FuzzyDate, b: FuzzyDate) -> float:
     return b.ordinal() - a.ordinal()
+
+
+APPROX_YEARS = 2.0   # "about 1800" may be 1798-1802
+
+
+def bounds(d: FuzzyDate) -> tuple[float, float]:
+    """Earliest and latest decimal year the date can stand for, at its own precision.
+
+    '1692' covers the whole year (1692.0-1693.0), so a baptism on 1 April 1692 is NOT
+    before a birth recorded only as '1692'.
+    """
+    if d.day and d.month:
+        lo = d.year + (d.month - 1) / 12 + (d.day - 1) / 365
+        hi = lo + 1 / 365
+    elif d.month:
+        lo = d.year + (d.month - 1) / 12
+        hi = lo + 1 / 12
+    else:
+        lo, hi = float(d.year), d.year + 1.0
+    if d.approx and d.qualifier not in ("before", "after"):
+        lo, hi = lo - APPROX_YEARS, hi + APPROX_YEARS
+    if d.qualifier == "before":
+        lo = float("-inf")
+    elif d.qualifier == "after":
+        hi = float("inf")
+    return lo, hi
+
+
+def span(a: FuzzyDate, b: FuzzyDate) -> tuple[float, float]:
+    """(smallest, largest) possible value of b - a in years, honouring each date's precision."""
+    alo, ahi = bounds(a)
+    blo, bhi = bounds(b)
+    return blo - ahi, bhi - alo
 
 
 # --- written-out years, as found in parish books ("mil oito centos e dois") ---------
