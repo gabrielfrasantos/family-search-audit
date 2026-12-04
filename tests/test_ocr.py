@@ -87,3 +87,42 @@ def test_noise_is_unreadable(tmp_path):
     res = ocr.ocr_image(c, "3:1:TEST-0003", ["Domingos Pereira dos Santos"], out_dir=tmp_path)
     assert res.status == "unreadable"
     assert "NOT READABLE" in res.message
+
+
+@pytest.mark.skipif("tesseract" not in ocr.available_engines(), reason="tesseract not installed")
+def test_page_read_once_names_checked_per_person(tmp_path):
+    c = FakeClient()
+    _deepzoom(c, "3:1:TEST-0004", _page())
+    first = ocr.ocr_image(c, "3:1:TEST-0004", ["Domingos Pereira dos Santos"], out_dir=tmp_path)
+    c.texts.clear()
+    c.blobs.clear()                     # the page can no longer be downloaded...
+    again = ocr.ocr_image(c, "3:1:TEST-0004", ["Anna Ignacia Franca", "Joaquim Barbosa Lima"],
+                          out_dir=tmp_path)
+    assert not first.from_saved and again.from_saved          # ...so it was not read again
+    assert "Anna Ignacia Franca" in again.names_found          # names checked for the new person
+    assert "Joaquim Barbosa Lima" in again.names_missing
+    assert again.status == first.status and again.years == first.years
+
+
+def test_tree_run_reads_each_image_once(tmp_path, monkeypatch):
+    """The baptism image is attached to the child and both parents, who appear in several
+    family groups of a tree run: it must be OCRed once, not once per family."""
+    from pathlib import Path
+
+    from fsaudit.audit import Options
+    from fsaudit.tree import TreeOptions, run_tree_audit
+
+    from .fake import domingos_family
+
+    reads = []
+    words = [(w, 90.0) for w in ("filha legitima de Domingos Pereira dos Santos e de Anna "
+                                 "Ignacia Franca " * 6).split()]
+    monkeypatch.setattr(ocr, "available_engines", lambda: {"tesseract": "por"})
+    monkeypatch.setattr(ocr, "download_image", lambda *a, **k: (object(), "stub"))
+    monkeypatch.setattr(ocr, "run_ocr", lambda img, e, l: (reads.append(1), (words, " ".join(w for w, _ in words)))[1])
+    opt = Options(hints=False, ocr=True, image_dir=Path(tmp_path) / "images")
+    tr = run_tree_audit(domingos_family(), "G9BL-NCH", opt, TreeOptions(to_gen=2), tmp_path,
+                        log=lambda m: None)
+    assert len(tr.summaries) == 3 and not tr.failed
+    arks = {"3:1:9Q97-Y338-Y7W", "3:1:9Q97-Y338-YXV", "3:1:WRNG-IMG"}   # images in the family
+    assert len(reads) == len(arks)        # each read once, though met in 3 family groups

@@ -57,6 +57,7 @@ class FakeClient:
         self.texts: dict[str, str] = {}
         self.blobs: dict[str, bytes] = {}
         self.preferred: dict[str, list[str]] = {}               # child -> preferred parents
+        self.merged: dict[str, str] = {}                        # old id -> surviving id
         self.calls = 0
         self.cache_hits = 0
 
@@ -76,18 +77,22 @@ class FakeClient:
     # API surface used by fsaudit
     def person(self, pid):
         self.calls += 1
+        pid = self.merged.get(pid, pid)          # FamilySearch redirects a merged ID
         return {"persons": [self.persons[pid]]} if pid in self.persons else None
 
     def _cap(self, rels):
         return [{"id": "R-" + c + "-" + "-".join(ps), "child": {"resourceId": c},
                  **{f"parent{i + 1}": {"resourceId": p} for i, p in enumerate(ps)}} for c, ps in rels]
 
+    def _id(self, x):
+        return self.merged.get(x, x)
+
     def parents(self, pid):
-        rels = [(c, ps) for c, ps in self.parent_rels if c == pid]
+        rels = [(c, ps) for c, ps in self.parent_rels if self._id(c) == self._id(pid)]
         return {"childAndParentsRelationships": self._cap(rels)} if rels else None
 
     def children(self, pid):
-        rels = [(c, ps) for c, ps in self.parent_rels if pid in ps]
+        rels = [(c, ps) for c, ps in self.parent_rels if self._id(pid) in map(self._id, ps)]
         return {"childAndParentsRelationships": self._cap(rels)} if rels else None
 
     def spouses(self, pid):

@@ -50,6 +50,11 @@ pip install -r requirements.txt
 3. Optional second engine, heavier (≈1 GB, uses PyTorch): `pip install easyocr`, then
    `--ocr-engine easyocr`.
 
+Each page is read once: the words found are saved next to the image in `reports/images/`, so a
+page that appears again (another relative, or another family group in a tree run) is not
+downloaded or read again, and does not count towards `--ocr-max`. The name check is still done
+for each person.
+
 **Be realistic about OCR:** colonial and 19th-century parish books are handwritten. Tesseract
 and EasyOCR are trained mainly on printed text, so most of those pages will come back as
 NOT READABLE. Typed and printed records (20th-century civil registration, certificates,
@@ -172,6 +177,8 @@ python -m pytest -q
 - Uses FamilySearch's web API with your own session, at a slow pace, for your own tree.
   Respect FamilySearch's terms of use; do not use it for bulk harvesting.
 - Restricted images ("Image Restricted") cannot be downloaded; the report says so.
+- Merged people: an ID that FamilySearch merged into another one is replaced by the surviving
+  ID (also when you give the old ID on the command line); the report notes each merge.
 - Indexes are themselves transcriptions with errors; a "mismatch" is a lead to check on
   the image, not a verdict.
 - Thresholds (ages, gaps) are in `fsaudit/checks.py` and easy to adjust.
