@@ -195,3 +195,22 @@ def test_record_of_namesake_son_is_about_the_son():
     r = ra(c, "SON", Options(hints=False), log=lambda *_: None)
     ev = r.evals["SON"][0]
     assert ev.role == "principal" and "Birth" in ev.covers and ev.names_parents
+
+
+def test_grandparent_in_baptism_documents_their_childs_parentage():
+    """Portuguese baptism of a grandchild, attached to the grandfather: it names the
+    grandfather's son as the child's father, which proves the son's parentage."""
+    from .fake import FakeClient, persona
+    c = FakeClient()
+    c.add(gx_person("SON", "Domingos Pereira dos Santos", "Male", [gx_fact("Birth", "1773", "+1773")]))
+    c.add(gx_person("GF", "Manoel Pereira dos Santos", "Male", [gx_fact("Birth", "1740", "+1740")]))
+    c.child_of("SON", "GF")
+    c.personas["GB"] = persona(
+        ("c", "Anna", "Female", [gx_fact("Baptism", "1802", "+1802-09-26")]),
+        [("f", "Domos Pera dos Stos", "Male"), ("gf", "Manoel Pera dos Stos", "Male")],
+        [("ParentChild", "f", "c"), ("ParentChild", "gf", "f")])
+    c.source("GF", "S1", "Batismo de Anna (neta)", "https://familysearch.org/ark:/61903/1:1:GB")
+    r = run_audit(c, "SON", Options(hints=False), log=lambda *_: None)
+    ev = r.evals["GF"][0]
+    assert ev.role == "grandparent" and ev.supports_child == "SON"
+    assert r.scores["SON"].link == 2

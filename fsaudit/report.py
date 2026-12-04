@@ -299,7 +299,8 @@ def render_tree_html(tr) -> str:
     # ancestors
     h.append("<h2>Ancestors</h2><p class='muted'># is the Ahnentafel number (father = 2n, "
              "mother = 2n+1). Several numbers mean the same person is reached through several "
-             "lines (pedigree collapse). “Family audit” opens the full audit of that person "
+             "lines (pedigree collapse). Only the preferred parents are followed when someone "
+             "has more than one set. “Family audit” opens the full audit of that person "
              "with parents, spouses and children.</p>")
     for g in gens:
         h.append(f"<h3 style='margin-top:18px'>Generation {g}</h3><table><tr><th>#</th><th>Person</th>"
@@ -308,16 +309,19 @@ def render_tree_html(tr) -> str:
         for a in [x for x in in_range if x.generation == g]:
             s = S.get(a.id)
             nums = ", ".join(map(str, a.ahnen)) or "–"
+            if a.lines > len(a.ahnen):
+                nums += f" …<br><small>{a.lines} lines</small>"
+            extra = "".join(f"<br><small class='warning'>{escape(n)}</small>" for n in a.notes)
             if not s:
                 why = tr.failed.get(a.id)
-                h.append(f"<tr><td>{nums}</td><td>{_a(a.url, a.label)}</td><td colspan='5'>"
+                h.append(f"<tr><td>{nums}</td><td>{_a(a.url, a.label)}{extra}</td><td colspan='5'>"
                          + (f"<span class='error'>failed: {escape(why)}</span>" if why
                             else "<span class='warning'>not audited yet</span>") + "</td></tr>")
                 continue
             sc = s.get("score") or {}
             fam_label = f"Family audit ({s['family_score']}/10)"
             mine = [i for i in s["issues"] if i["person_id"] == a.id]
-            h.append(f"<tr><td>{nums}</td><td>{_a(s['url'], s['label'])}</td>"
+            h.append(f"<tr><td>{nums}</td><td>{_a(s['url'], s['label'])}{extra}</td>"
                      f"<td><span class='badge {_cls(sc.get('total', 0))}'>{sc.get('total', 0):g} · "
                      f"{escape(sc.get('label', ''))}</span></td>"
                      f"<td>{sc.get('document', 0):g} / {sc.get('consistency', 0):g} / {sc.get('link', 0):g}"

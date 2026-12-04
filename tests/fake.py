@@ -56,6 +56,7 @@ class FakeClient:
         self.personas: dict[str, dict] = {}
         self.texts: dict[str, str] = {}
         self.blobs: dict[str, bytes] = {}
+        self.preferred: dict[str, list[str]] = {}               # child -> preferred parents
         self.calls = 0
         self.cache_hits = 0
 
@@ -78,7 +79,7 @@ class FakeClient:
         return {"persons": [self.persons[pid]]} if pid in self.persons else None
 
     def _cap(self, rels):
-        return [{"child": {"resourceId": c},
+        return [{"id": "R-" + c + "-" + "-".join(ps), "child": {"resourceId": c},
                  **{f"parent{i + 1}": {"resourceId": p} for i, p in enumerate(ps)}} for c, ps in rels]
 
     def parents(self, pid):
@@ -109,6 +110,10 @@ class FakeClient:
             for sid, _, _, tags in lst]}],
             "sourceDescriptions": [{"id": sid, "titles": [{"value": title}], "about": about}
                                    for sid, title, about, _ in lst]}
+
+    def preferred_parents_rel(self, pid):
+        ps = self.preferred.get(pid)
+        return "R-" + pid + "-" + "-".join(ps) if ps else None
 
     def persona(self, ark_id):
         return self.personas.get(ark_id)

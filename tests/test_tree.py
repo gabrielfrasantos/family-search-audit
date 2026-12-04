@@ -51,8 +51,46 @@ def test_pedigree_collapse_gets_both_numbers():
     c.child_of("A", "F", "M")
     c.child_of("F", "GF", "GM")
     c.child_of("M", "GF", "GM")        # siblings married: same grandparents twice
+    c.add(gx_person("GGF", "GGF Souza", "Male"))
+    c.child_of("GF", "GGF")            # above the collapse: numbers must reach him too
     anc = {a.id: a for a in walk_ancestors(c, "A", log=quiet)}
     assert anc["GF"].ahnen == [4, 6] and anc["GM"].ahnen == [5, 7]
+    assert anc["GGF"].ahnen == [8, 12] and anc["GGF"].lines == 2 and anc["GF"].lines == 2
+
+
+def _two_parent_sets() -> FakeClient:
+    c = FakeClient()
+    for pid, g in (("A", "Male"), ("F1", "Male"), ("M1", "Female"), ("F2", "Male"), ("M2", "Female")):
+        c.add(gx_person(pid, f"{pid} Souza", g))
+    c.child_of("A", "F1", "M1")
+    c.child_of("A", "F2", "M2")
+    return c
+
+
+def test_only_preferred_parents_are_followed():
+    c = _two_parent_sets()
+    c.preferred["A"] = ["F2", "M2"]
+    anc = {a.id: a for a in walk_ancestors(c, "A", log=quiet)}
+    assert set(anc) == {"A", "F2", "M2"} and anc["F2"].ahnen == [2] and anc["M2"].ahnen == [3]
+    assert "preferred" in anc["A"].notes[0]
+
+
+def test_no_preferred_parents_follows_first_set_and_says_so():
+    logs = []
+    anc = {a.id: a for a in walk_ancestors(_two_parent_sets(), "A", log=logs.append)}
+    assert set(anc) == {"A", "F1", "M1"}
+    assert "none marked as preferred" in anc["A"].notes[0] and any("preferred" in m for m in logs)
+
+
+def test_loop_in_tree_does_not_hang():
+    c = FakeClient()
+    for pid, g in (("A", "Male"), ("B", "Male"), ("C", "Male")):
+        c.add(gx_person(pid, f"{pid} Souza", g))
+    c.child_of("A", "B")
+    c.child_of("B", "C")
+    c.child_of("C", "B")               # B is his own grandfather (data error)
+    anc = {a.id: a for a in walk_ancestors(c, "A", log=quiet)}
+    assert set(anc) == {"A", "B", "C"}
 
 
 def test_generation_range_and_report(tmp_path):

@@ -121,6 +121,10 @@ python -m fsaudit L27G-L7Y --tree --from-gen 3 --to-gen 5 # only generations 3, 
 
 (`--from-gen`, `--to-gen` and `--resume` imply `--tree`.)
 
+When someone has more than one set of parents, only the set you marked as **preferred** on
+FamilySearch is followed. If none is marked, the first set is followed and the report says so
+next to that person, so you can mark the right one and run again.
+
 - **Progress** is printed with a timestamp as it goes: the pedigree walk per generation, then
   `[12/85 · gen 5 · #18] auditing …` for each ancestor, each step of its audit, the time it took,
   and an estimate of the time left. Waits (rate limits, network retries) are announced too, so a
@@ -137,7 +141,8 @@ python -m fsaudit L27G-L7Y --tree --from-gen 3 --to-gen 5 # only generations 3, 
 
 Output: `reports/tree_<ID>.html` (and `.md`): average score, completeness per generation
 (ancestors found / possible), each ancestor with Ahnentafel number (father 2n, mother 2n+1;
-several numbers = pedigree collapse), score and problems, all findings about those ancestors
+several numbers = pedigree collapse; with heavy collapse the first 32 numbers are shown plus the
+number of lines), score and problems, all findings about those ancestors
 listed once, and their research leads. Each ancestor links to their full family audit page in
 `reports/tree_<ID>/`.
 
