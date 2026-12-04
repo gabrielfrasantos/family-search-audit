@@ -232,7 +232,8 @@ def write_family_page(r: AuditResult, path: Path) -> None:
 def _tree_issues(tr) -> list[tuple[dict, list[str]]]:
     """All issues of all audited families, without the repeats caused by overlapping
     family groups (a parent's problem shows up in their own audit and in their child's).
-    Only findings that involve an ancestor in the chosen generations are kept; the others
+    Findings about an audited ancestor come from that ancestor's own audit. Only findings
+    that involve an ancestor in the chosen generations are kept; the others
     (about children, siblings or out-of-range parents) stay in the family pages.
     Returns (issue, [family pages where it appears])."""
     in_range = {a.id for a in tr.in_range}
@@ -240,6 +241,11 @@ def _tree_issues(tr) -> list[tuple[dict, list[str]]]:
     for s in tr.summaries.values():
         for i in s["issues"]:
             if i["person_id"] not in in_range and i["related_id"] not in in_range:
+                continue
+            # A finding about an audited ancestor is taken from their own family audit, which
+            # knows all their parents, spouses and children; other groups see less of them
+            # and can judge the same record differently.
+            if i["person_id"] in tr.summaries and i["person_id"] != s["id"]:
                 continue
             key = (i["code"], i["person_id"], i["related_id"], i["message"])
             if key not in seen:
