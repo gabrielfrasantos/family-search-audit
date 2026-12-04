@@ -82,12 +82,15 @@ def run_audit(client, pid: str, opt: Options, log: Callable[[str], None] = print
                     seen_images[ark] = res
                     done += 1
                 ocr.setdefault(x, []).append((ev.source.id, res))
-                if res.status == "readable" and fam.people[x].name in res.names_missing and \
+                if res.readable and fam.people[x].name in res.names_missing and \
                         not any(n in res.names_found for n in expected):
-                    issues.append(Issue("warning", "ocr-name-not-found", x,
-                                        f"OCR read the page of '{ev.source.title[:60]}' but found "
-                                        "none of the expected names. Check manually that the "
-                                        "image is the right entry."))
+                    # a partly read page misses names more easily: a note, not a warning
+                    partly = res.status == "partial"
+                    issues.append(Issue("info" if partly else "warning", "ocr-name-not-found", x,
+                                        f"OCR read {'part of ' if partly else ''}the page of "
+                                        f"'{ev.source.title[:60]}' but found none of the "
+                                        "expected names. Check manually that the image is the "
+                                        "right entry."))
                 elif res.status == "unreadable":
                     issues.append(Issue("info", "ocr-unreadable", x,
                                         f"Image of '{ev.source.title[:60] or ark}' is not readable "

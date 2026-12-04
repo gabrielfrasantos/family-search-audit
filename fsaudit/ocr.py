@@ -9,6 +9,7 @@ Important limits:
 """
 from __future__ import annotations
 
+import functools
 import io
 import math
 import re
@@ -44,6 +45,12 @@ class OcrResult:
 
 
 def available_engines() -> dict[str, str]:
+    """Installed OCR engines (checked once per run: the check starts a subprocess)."""
+    return dict(_engines())
+
+
+@functools.lru_cache(maxsize=1)
+def _engines() -> tuple[tuple[str, str], ...]:
     out = {}
     try:
         import pytesseract  # type: ignore
@@ -56,7 +63,7 @@ def available_engines() -> dict[str, str]:
         out["easyocr"] = "pt"
     except Exception:
         pass
-    return out
+    return tuple(out.items())
 
 
 def download_image(client, image_ark: str, target_width: int = 2600,

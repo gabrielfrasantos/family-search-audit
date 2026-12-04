@@ -20,7 +20,7 @@ from typing import Callable, Optional
 
 from .audit import AuditResult, Options, run_audit
 from .client import AuthError
-from .model import Person, _rels_parents
+from .model import Person, PersonNotFound, parent_sets
 
 STATE_VERSION = 1
 
@@ -34,6 +34,8 @@ class Ancestor:
     gender: str = ""
     label: str = ""
     url: str = ""
+    lines: int = 1                  # number of lines of descent from this person to the start
+    notes: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -71,17 +73,47 @@ class Stopped(Exception):
 
 
 # ------------------------------------------------------------------------- walking
+MAX_NUMBERS = 32     # Ahnentafel numbers kept per person (endogamy can give thousands)
+
+
+def choose_parents(client, child_id: str, log: Callable[[str], None] = print,
+                   name: str = "") -> tuple[list[str], str]:
+    """The parents to follow for child_id: the preferred parent set when the tree has
+    several. Returns (parent ids, note for the report or "")."""
+    sets = [(rid, ps) for rid, c, ps in parent_sets(client.parents(child_id)) if c == child_id and ps]
+    if len(sets) <= 1:
+        return (sets[0][1] if sets else []), ""
+    pref = None
+    getter = getattr(client, "preferred_parents_rel", None)
+    if getter:
+        try:
+            pref = getter(child_id)
+        except AuthError:
+            raise
+        except Exception as e:
+            log(f"  could not read the preferred parents of {name or child_id}: {e}")
+    chosen = next((ps for rid, ps in sets if pref and rid == pref), None)
+    if chosen is not None:
+        return chosen, f"{len(sets)} parent sets in the tree; followed the preferred one"
+    note = (f"{len(sets)} parent sets in the tree and none marked as preferred; followed the "
+            "first one. Mark the right parents as preferred on FamilySearch and run again.")
+    log(f"  {name or child_id}: {note}")
+    return sets[0][1], note
+
+
 def walk_ancestors(client, start_id: str, to_gen: Optional[int] = None,
                    log: Callable[[str], None] = print) -> list[Ancestor]:
-    """Breadth-first walk up the pedigree. Each ancestor appears once (lowest generation),
-    with all its Ahnentafel numbers when the same person is reached through several lines."""
+    """Breadth-first walk up the pedigree, following only the preferred parents.
+    Each ancestor appears once, at the lowest generation it is reached; when the same
+    person is reached through several lines (pedigree collapse) it gets every Ahnentafel
+    number (up to MAX_NUMBERS) and `lines` counts all the ways it is reached."""
     data = client.person(start_id)
     if not data:
-        from .model import PersonNotFound
         raise PersonNotFound(f"Person {start_id} not found or not accessible.")
     first = Person.from_gx(data, start_id)
-    found: dict[str, Ancestor] = {start_id: Ancestor(start_id, 1, [1], first.name, first.gender,
+    found: dict[str, Ancestor] = {start_id: Ancestor(start_id, 1, [], first.name, first.gender,
                                                      first.label, first.url)}
+    edges: dict[str, list[tuple[str, int]]] = {}       # child -> [(parent, 0 father | 1 mother)]
     current = [start_id]
     gen = 1
     log(f"Walking the pedigree of {first.label}")
@@ -89,31 +121,23 @@ def walk_ancestors(client, start_id: str, to_gen: Optional[int] = None,
         nxt: list[str] = []
         for i, child_id in enumerate(current, 1):
             child = found[child_id]
-            parents: list[str] = []
-            for c, ps in _rels_parents(client.parents(child_id)):
-                if c == child_id:
-                    parents += [p for p in ps if p not in parents]
-            slots = {"m": 2, "f": 3}     # father 2n, mother 2n+1
+            parents, note = choose_parents(client, child_id, log, child.name)
+            if note:
+                child.notes.append(note)
+            slots = {"m": 0, "f": 1}
             for pid in parents:
-                if pid in found:
-                    a = found[pid]
-                else:
+                if pid not in found:
                     pdata = client.person(pid)
                     if not pdata:
                         log(f"  could not read parent {pid} of {child.name}; skipped")
                         continue
                     p = Person.from_gx(pdata, pid)
-                    a = Ancestor(pid, gen + 1, [], p.name, p.gender, p.label, p.url)
-                    found[pid] = a
+                    found[pid] = Ancestor(pid, gen + 1, [], p.name, p.gender, p.label, p.url)
                     nxt.append(pid)
-                g = a.gender.lower()[:1]
+                g = found[pid].gender.lower()[:1]
                 key = g if g in slots else next(iter(slots), None)
-                if key in slots:
-                    offset = slots.pop(key)
-                    for n in child.ahnen:
-                        num = 2 * n + offset - 2
-                        if num not in a.ahnen:
-                            a.ahnen.append(num)
+                if key is not None:
+                    edges.setdefault(child_id, []).append((pid, slots.pop(key)))
             if len(current) >= 20 and i % 20 == 0:
                 log(f"  generation {gen + 1}: looked at {i}/{len(current)} people of generation {gen}")
         gen += 1
@@ -121,9 +145,42 @@ def walk_ancestors(client, start_id: str, to_gen: Optional[int] = None,
             log(f"  generation {gen}: {len(nxt)} ancestors in the tree "
                 f"(of {2 ** (gen - 1)} possible) · {len(found)} people so far")
         current = nxt
-    for a in found.values():
-        a.ahnen.sort()
+    _number(found, edges, start_id, log)
     return sorted(found.values(), key=lambda a: (a.generation, a.ahnen[0] if a.ahnen else 1 << 60))
+
+
+def _number(found: dict[str, Ancestor], edges: dict[str, list[tuple[str, int]]], start_id: str,
+            log: Callable[[str], None]) -> None:
+    """Ahnentafel numbers through every line. A person is numbered only after all the
+    children that lead to them, so numbers reach ancestors above a pedigree collapse."""
+    pending = {x: 0 for x in found}            # how many children still have to pass numbers up
+    for kids_parents in edges.values():
+        for par, _ in kids_parents:
+            pending[par] += 1
+    nums: dict[str, set[int]] = {x: set() for x in found}
+    lines: dict[str, int] = {x: 0 for x in found}
+    nums[start_id], lines[start_id] = {1}, 1
+    ready = [x for x, n in pending.items() if n == 0]
+    seen = 0
+    while ready:
+        x = ready.pop()
+        seen += 1
+        keep = sorted(nums[x])[:MAX_NUMBERS]
+        found[x].ahnen, found[x].lines = keep, lines[x]
+        for par, offset in edges.get(x, []):
+            nums[par].update(2 * n + offset for n in keep)
+            lines[par] += lines[x]
+            pending[par] -= 1
+            if pending[par] == 0:
+                ready.append(par)
+    if seen < len(found):     # a loop (someone is their own ancestor): number what we can
+        bad = [found[x].label for x in found if pending[x] > 0]
+        log(f"  WARNING: the tree has a loop (a person is their own ancestor): {', '.join(bad[:5])}")
+        for x in found:
+            if pending[x] > 0:
+                found[x].ahnen = sorted(nums[x])[:MAX_NUMBERS]
+                found[x].lines = lines[x]
+                found[x].notes.append("part of a loop in the tree (own ancestor?)")
 
 
 # ------------------------------------------------------------------------- summaries

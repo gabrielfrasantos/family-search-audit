@@ -335,6 +335,16 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
             if other_parents and spouse_ids:
                 if any(nm.best_match(n, _tree_names(fam, spouse_ids)).ok for n in other_parents):
                     ev.supports_spouse = True
+        elif ev.role in ("grandparent", "parent-of-spouse"):
+            # The record names this person's child (the parent of the baptized child, or
+            # the groom/bride): it documents that child's parentage, like a baptism does.
+            for kid_lid in pr.children_of(best_id):
+                kid_name = pr.names.get(kid_lid, "")
+                cid = next((c for c in child_ids if c in fam.people
+                            and nm.best_match(kid_name, fam.people[c].names).ok), "")
+                if cid:
+                    ev.supports_child = cid      # shown as "documents child … ✓" in the report
+                    break
         elif ev.role == "spouse":
             ev.supports_spouse = True
             if ev.event == "Marriage":

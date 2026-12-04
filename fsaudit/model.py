@@ -71,18 +71,24 @@ class Persona:
         return ""
 
     def role_of(self, local_id: str) -> str:
-        if local_id == self.principal_id:
+        pid = self.principal_id
+        if local_id == pid:
             return "principal"
-        if local_id in self.parents_of.get(self.principal_id, []):
+        parents = self.parents_of.get(pid, [])
+        if local_id in parents:
             return "parent"
-        for a, b in self.couples:
-            if self.principal_id in (a, b) and local_id in (a, b):
-                return "spouse"
-        for child, parents in self.parents_of.items():
-            if local_id in parents and child != self.principal_id:
-                # parent of the spouse (marriage records)
-                return "parent-of-spouse"
+        spouses = [b if a == pid else a for a, b in self.couples if pid in (a, b)]
+        if local_id in spouses:
+            return "spouse"
+        if any(local_id in self.parents_of.get(p, []) for p in parents):
+            return "grandparent"          # baptisms in Portugal name both sets of grandparents
+        if any(local_id in self.parents_of.get(s, []) for s in spouses):
+            return "parent-of-spouse"     # marriage records name the bride's/groom's parents
         return "other"
+
+    def children_of(self, local_id: str) -> list[str]:
+        """Local ids the record gives as children of local_id."""
+        return [c for c, ps in self.parents_of.items() if local_id in ps]
 
     def parents_names(self, local_id: Optional[str] = None) -> list[str]:
         lid = local_id or self.principal_id
@@ -283,6 +289,16 @@ class Family:
 # --- gathering ----------------------------------------------------------------------
 class PersonNotFound(RuntimeError):
     pass
+
+
+def parent_sets(data: Optional[dict]) -> list[tuple[str, str, list[str]]]:
+    """(relationship id, child, [parents]) for each child-and-parents relationship."""
+    out = []
+    for r in (data or {}).get("childAndParentsRelationships", []) or []:
+        child = (r.get("child") or {}).get("resourceId", "")
+        ps = [(r.get(k) or {}).get("resourceId", "") for k in ("parent1", "parent2")]
+        out.append((r.get("id", "") or "", child, [x for x in ps if x]))
+    return out
 
 
 def _rels_parents(data: Optional[dict]) -> list[tuple[str, list[str]]]:

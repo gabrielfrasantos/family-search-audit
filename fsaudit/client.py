@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 from email.utils import parsedate_to_datetime
@@ -81,7 +82,8 @@ class FamilySearchClient:
             time.sleep(wait)
         self._last = time.time()
 
-    def _request(self, url: str, accept: str, binary: bool = False) -> requests.Response:
+    def _request(self, url: str, accept: str, binary: bool = False,
+                 allow_redirects: bool = True) -> requests.Response:
         if not self.token:
             raise AuthError("No token. Set FS_TOKEN or use --token (see README).")
         attempts = 6
@@ -89,7 +91,8 @@ class FamilySearchClient:
             self._throttle()
             self.calls += 1
             try:
-                r = self.session.get(url, headers={"Accept": accept}, timeout=60)
+                r = self.session.get(url, headers={"Accept": accept}, timeout=60,
+                                     allow_redirects=allow_redirects)
             except (requests.ConnectionError, requests.Timeout) as e:
                 if attempt == attempts - 1:
                     raise
@@ -133,7 +136,14 @@ class FamilySearchClient:
             self._store(cp, b"{}")
             return None
         r.raise_for_status()
-        data = r.json()
+        if not (r.content or b"").strip():        # 200 with an empty body = nothing there
+            self._store(cp, b"{}")
+            return None
+        try:
+            data = r.json()
+        except ValueError as e:                   # not cached: may be a passing glitch
+            raise RuntimeError(f"FamilySearch answered {url} with something that is not "
+                               f"JSON (HTTP {r.status_code})") from e
         self._store(cp, json.dumps(data).encode("utf-8"))
         return data
 
@@ -179,6 +189,47 @@ class FamilySearchClient:
 
     def persona(self, ark_id: str) -> Optional[dict]:
         return self.get_json(f"/platform/records/personas/{ark_id}")
+
+    def tree_user_id(self) -> Optional[str]:
+        if not hasattr(self, "_tree_uid"):
+            me = self.current_user() or {}
+            u = (me.get("users") or [{}])[0]
+            self._tree_uid = u.get("treeUserId") or u.get("id")
+        return self._tree_uid
+
+    def preferred_parents_rel(self, pid: str) -> Optional[str]:
+        """Id of the child-and-parents relationship the user marked as preferred for pid,
+        or None when none is set (or it cannot be read). The API answers with a Location
+        header pointing at the relationship."""
+        uid = self.tree_user_id()
+        if not uid:
+            return None
+        url = f"{BASE}/platform/tree/users/{uid}/preferred-parent-relationships/{pid}"
+        cp = self._cache_path(url + "#preferred")
+        if self._fresh(cp):
+            try:
+                self.cache_hits += 1
+                return json.loads(cp.read_text(encoding="utf-8")).get("id")
+            except (OSError, ValueError):
+                pass
+        if self.offline:
+            return None
+        r = self._request(url, FS_JSON, allow_redirects=False)
+        rid = None
+        for h in ("Location", "Content-Location", "X-Entity-Id"):
+            m = re.search(r"child-and-parents-relationships/([^/?#]+)", r.headers.get(h, "") or "")
+            if m:
+                rid = m.group(1)
+                break
+        if not rid and r.status_code == 200 and (r.content or b"").strip():
+            try:
+                rels = r.json().get("childAndParentsRelationships") or []
+                rid = rels[0].get("id") if rels else None
+            except (ValueError, AttributeError):
+                rid = None
+        if r.status_code < 500:
+            self._store(cp, json.dumps({"id": rid}).encode("utf-8"))
+        return rid
 
     def record_hints(self, pid: str) -> Optional[dict]:
         return self.get_json(
