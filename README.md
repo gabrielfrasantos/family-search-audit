@@ -151,6 +151,81 @@ number of lines), score and problems, all findings about those ancestors
 listed once, and their research leads. Each ancestor links to their full family audit page in
 `reports/tree_<ID>/`.
 
+#### Full example: the whole tree, start to finish
+
+Audit Bento (`DEMO-001`) and every ancestor above him, in a terminal (so the script can ask
+for a fresh token if the session expires during the run):
+
+```bash
+export FS_TOKEN=paste-your-fssessionid-here       # Windows PowerShell: $env:FS_TOKEN="..."
+python -m fsaudit DEMO-001 --tree --open
+```
+
+What the console shows (shortened; your names, numbers and times will differ):
+
+```text
+14:02:11 Logged in as Gabriel
+14:02:11 Tree audit of DEMO-001: generations 1 to the end of the tree
+14:02:11 Walking the pedigree of Bento Ferreira Moreira (1771–1838) [DEMO-001]
+14:02:12   generation 2: 2 ancestors in the tree (of 2 possible) · 3 people so far
+14:02:14   generation 3: 4 ancestors in the tree (of 4 possible) · 7 people so far
+14:02:17   generation 4: 6 ancestors in the tree (of 8 possible) · 13 people so far
+14:02:18   Bento Rodrigues: 2 parent sets in the tree and none marked as preferred; followed the first one. ...
+14:02:21   generation 5: 7 ancestors in the tree (of 16 possible) · 20 people so far
+14:02:23   generation 6: 3 ancestors in the tree (of 32 possible) · 23 people so far
+14:02:23 To audit: gen 1: 1, gen 2: 2, gen 3: 4, gen 4: 6, gen 5: 7, gen 6: 3 · total 23
+14:02:23 [1/23 · gen 1 · #1] auditing Bento Ferreira Moreira (1771–1838) [DEMO-001] · elapsed 0s
+14:02:24     Focus: Bento Ferreira Moreira (1771–1838) [DEMO-001]
+14:02:31     Loaded 2 parents, 1 spouses, 5 children, 3 siblings
+14:02:31     sources 1/9: Bento Ferreira Moreira
+14:02:44     sources 2/9: Manoel Ferreira Moreira
+...
+14:03:52     record hints...
+14:04:01     done in 1m38s: score 7.0/10 · 1 problems · 9 leads · API calls so far 212
+14:04:01 [2/23 · gen 2 · #2] auditing Manoel Ferreira Moreira (1741–1799) [XXXX-001] · elapsed 1m38s · ~1m38s per person, ~35m56s left
+...
+15:21:40 Authentication problem: FamilySearch rejected the token (401). It has probably expired: ...
+
+The FamilySearch token expired. Log in again in your browser, copy a fresh 'fssessionid' cookie
+and paste it here (input is hidden).
+Press Enter without a token to stop; progress is saved and you can continue later with --resume.
+New token:
+15:22:05 New token set; continuing where we stopped.
+...
+15:48:12 Tree audit finished in 1h45m: 23 audited, 0 failed, 3874 API calls
+15:48:12 Tree report: /home/you/family-search-audit/reports/tree_DEMO-001.html
+15:48:12 Markdown:    /home/you/family-search-audit/reports/tree_DEMO-001.md
+15:48:12 Family pages and log: /home/you/family-search-audit/reports/tree_DEMO-001
+```
+
+If you stopped it (Enter at the token prompt, Ctrl+C, closed laptop), the last lines print the
+command to continue. Ancestors already done are skipped:
+
+```bash
+python -m fsaudit DEMO-001 --tree --open --resume
+```
+
+What you get:
+
+```text
+reports/
+├── tree_DEMO-001.html        overview: scores per generation, every ancestor, problems, leads
+├── tree_DEMO-001.md          the same as Markdown
+├── tree_DEMO-001/
+│   ├── family_DEMO-001.html  full family audit of each ancestor (linked from the overview)
+│   ├── family_XXXX-001.html
+│   ├── ...
+│   ├── audit.log             everything printed on the console, with dates
+│   ├── state.json            progress, used by --resume
+│   └── people/               one saved result per finished ancestor
+└── images/                   record images and saved OCR results (with --ocr)
+```
+
+Tips for a long run: start with `--to-gen 4` to see how long one generation takes (the ETA in
+the console tells you), keep the default `--delay 0.4` (FamilySearch slows down clients that
+go faster), and add `--ocr` only if your records are typed or printed. API answers are cached
+for 24 hours, so a rerun the same day is much faster.
+
 ## 4. How the score works
 
 | Part | Points |
