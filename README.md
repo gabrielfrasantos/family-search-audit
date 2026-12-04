@@ -164,7 +164,7 @@ python -m fsaudit DEMO-001 --tree --open
 What the console shows (shortened; your names, numbers and times will differ):
 
 ```text
-14:02:11 Logged in as Gabriel
+14:02:11 Logged in as Your Name
 14:02:11 Tree audit of DEMO-001: generations 1 to the end of the tree
 14:02:11 Walking the pedigree of Bento Ferreira Moreira (1771–1838) [DEMO-001]
 14:02:12   generation 2: 2 ancestors in the tree (of 2 possible) · 3 people so far
