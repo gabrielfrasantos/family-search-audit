@@ -1,0 +1,13 @@
+# secrets
+.fstoken
+.env
+# cache and output (may contain personal data of living people)
+.fscache/
+reports/
+images/
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
