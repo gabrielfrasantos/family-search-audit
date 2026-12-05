@@ -103,6 +103,8 @@ def _raw_tokens(name: str) -> list[str]:
         s = s.split(",")[0]
     s = strip_accents(s).lower()
     s = s.replace("ª", "a").replace("º", "o")
+    # superscript endings written after a dot by the indexer: "Ant.O" = Antº, "Joz.e"
+    s = re.sub(r"\b([a-z]{2,})\.([a-z]{1,2})\b", r"\1\2", s)
     s = re.sub(r"[^a-z\s.]", " ", s)
     toks = [t.strip(".") for t in s.split() if t.strip(".")]
     out = [t for t in toks if t not in TITLES and not (_ROMAN.match(t) and t not in ("", "d", "e"))]
