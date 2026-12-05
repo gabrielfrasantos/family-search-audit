@@ -48,11 +48,18 @@ class SourceEval:
         return self.match is not None and self.match.ok
 
 
-def _soft(sev: str, *dates: Optional[FuzzyDate]) -> str:
-    """Downgrade an error to a warning when one of the dates is only approximate."""
-    if sev == "error" and any(d is not None and not d.exact for d in dates):
-        return "warning"
-    return sev
+def _soft(sev: str, *dates: Optional[FuzzyDate], margin: float = 0.0) -> str:
+    """Downgrade an error to a warning when one of the dates is only approximate, unless
+    the rule is broken by more than the approximation can explain: 10 years for an
+    estimate, 1 year for a birth taken from a baptism ('bapt. 1651' is off by months).
+    A mother 'at most 2 years old' stays an error even with an estimated birth."""
+    if sev != "error":
+        return sev
+    loose = [d for d in dates if d is not None and not d.exact]
+    if not loose:
+        return sev
+    slack = 1.0 if all((d.text or "").startswith("bapt.") for d in loose) else 10.0
+    return sev if margin >= slack else "warning"
 
 
 def _age(birth: Optional[FuzzyDate], at: Optional[FuzzyDate]) -> Optional[float]:
@@ -113,18 +120,18 @@ def check_family(fam: Family) -> list[Issue]:
             hi_warn, hi_err = (48, 55) if mother else (70, 80)
             role = "mother" if mother else "father" if father else "parent"
             if amax < 0:
-                issues.append(Issue(_soft("error", par.birth, cb), "parent-younger-than-child",
+                issues.append(Issue(_soft("error", par.birth, cb, margin=-amax), "parent-younger-than-child",
                                     par_id, f"Born after their child {child.name} ({par.birth} vs {cb}).",
                                     child_id, penalty=2))
             elif amax < lo_err:
-                issues.append(Issue(_soft("error", par.birth, cb), "parent-too-young", par_id,
+                issues.append(Issue(_soft("error", par.birth, cb, margin=lo_err - amax), "parent-too-young", par_id,
                                     f"Would be at most {fmt(amax)} old as {role} of {child.name} "
                                     f"({cb}).", child_id, penalty=2))
             elif amax < lo_warn:
                 issues.append(Issue("warning", "parent-very-young", par_id,
                                     f"At most {fmt(amax)} old as {role} of {child.name}.", child_id, penalty=0.5))
             elif amin > hi_err:
-                issues.append(Issue(_soft("error", par.birth, cb), "parent-too-old", par_id,
+                issues.append(Issue(_soft("error", par.birth, cb, margin=amin - hi_err), "parent-too-old", par_id,
                                     f"Would be at least {fmt(amin)} old as {role} of {child.name} "
                                     f"({cb}).", child_id, penalty=2))
             elif amin > hi_warn:
@@ -136,7 +143,7 @@ def check_family(fam: Family) -> list[Issue]:
             gmin, _ = span(pd, cb)
             limit = 0.0 if mother else 10 / 12
             if gmin > limit + 0.05:
-                issues.append(Issue(_soft("error", pd, cb), "born-after-parent-death", child_id,
+                issues.append(Issue(_soft("error", pd, cb, margin=gmin - limit), "born-after-parent-death", child_id,
                                     f"Born at least {fmt(gmin)} after {par.name} died ({pd}).",
                                     par_id, penalty=2))
 
@@ -150,7 +157,7 @@ def check_family(fam: Family) -> list[Issue]:
             if p.birth:
                 _, amax = span(p.birth, m)
                 if amax < 12:
-                    issues.append(Issue(_soft("error", p.birth, m), "married-too-young", who,
+                    issues.append(Issue(_soft("error", p.birth, m, margin=12 - amax), "married-too-young", who,
                                         f"Would be at most {fmt(amax)} old at marriage ({m}).", penalty=2))
                 elif amax < 14:
                     issues.append(Issue("warning", "married-young", who,

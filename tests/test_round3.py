@@ -555,3 +555,22 @@ def test_namesake_sons_marriage_naming_both_parents():
     c.source("J", "S1", "Anacleta Rosa", "https://familysearch.org/ark:/61903/1:1:R")
     r = run(c, "J")
     assert "source-wrong-time" not in codes(r, "J")
+
+
+def _mother_case(mother_birth, child_bapt):
+    c = FakeClient()
+    c.add(gx_person("A", "Appolonia André", "Female", [gx_fact("Birth", *mother_birth)]))
+    c.add(gx_person("K", "Maria Marques André", "Female", [gx_fact("Christening", *child_bapt)]))
+    c.child_of("K", "A")
+    r = run(c, "A")
+    return {i.code: i.severity for i in r.issues if i.person_id == "A"}
+
+
+def test_mother_born_after_her_child_is_an_error_even_with_baptism_dates():
+    sev = _mother_case(("3 de março de 1658", "+1658-03-03"), ("19 Fevereiro 1651", "+1651-02-19"))
+    assert sev.get("parent-younger-than-child") == "error"
+
+
+def test_mother_estimated_a_few_years_off_stays_a_warning():
+    sev = _mother_case(("about 1640", "A+1640"), ("1648", "+1648"))
+    assert sev.get("parent-too-young") == "warning"
