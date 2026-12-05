@@ -72,7 +72,12 @@ def check_family(fam: Family) -> list[Issue]:
     # precision. A rule fires only if it is broken for ALL readings of the dates, so a
     # year-only "1692" never conflicts with "1 April 1692".
     def fmt(x: float) -> str:
-        return f"{x:.0f}" if abs(x) >= 1 else f"{x * 12:.0f} months"
+        """An age or gap in years with its unit: '24 years', '1 year', '5 months'."""
+        if abs(x) < 1:
+            n = round(x * 12)
+            return f"{n} month" if abs(n) == 1 else f"{n} months"
+        n = round(x)
+        return f"{n} year" if abs(n) == 1 else f"{n} years"
 
     # 1. individual lifespans
     for p in P.values():
@@ -113,18 +118,18 @@ def check_family(fam: Family) -> list[Issue]:
                                     child_id, penalty=2))
             elif amax < lo_err:
                 issues.append(Issue(_soft("error", par.birth, cb), "parent-too-young", par_id,
-                                    f"Would be at most {fmt(amax)} years old as {role} of {child.name} "
+                                    f"Would be at most {fmt(amax)} old as {role} of {child.name} "
                                     f"({cb}).", child_id, penalty=2))
             elif amax < lo_warn:
                 issues.append(Issue("warning", "parent-very-young", par_id,
-                                    f"At most {fmt(amax)} as {role} of {child.name}.", child_id, penalty=0.5))
+                                    f"At most {fmt(amax)} old as {role} of {child.name}.", child_id, penalty=0.5))
             elif amin > hi_err:
                 issues.append(Issue(_soft("error", par.birth, cb), "parent-too-old", par_id,
-                                    f"Would be at least {amin:.0f} years old as {role} of {child.name} "
+                                    f"Would be at least {fmt(amin)} old as {role} of {child.name} "
                                     f"({cb}).", child_id, penalty=2))
             elif amin > hi_warn:
                 issues.append(Issue("warning", "parent-old", par_id,
-                                    f"At least {amin:.0f} years old as {role} of {child.name}.",
+                                    f"At least {fmt(amin)} old as {role} of {child.name}.",
                                     child_id, penalty=0.5))
         pd = par.death
         if pd and cb:
@@ -146,10 +151,10 @@ def check_family(fam: Family) -> list[Issue]:
                 _, amax = span(p.birth, m)
                 if amax < 12:
                     issues.append(Issue(_soft("error", p.birth, m), "married-too-young", who,
-                                        f"Would be at most {fmt(amax)} at marriage ({m}).", penalty=2))
+                                        f"Would be at most {fmt(amax)} old at marriage ({m}).", penalty=2))
                 elif amax < 14:
                     issues.append(Issue("warning", "married-young", who,
-                                        f"At most {fmt(amax)} at marriage ({m}).", penalty=0.5))
+                                        f"At most {fmt(amax)} old at marriage ({m}).", penalty=0.5))
             if p.death and span(p.death, m)[0] > 0.05:
                 issues.append(Issue(_soft("error", p.death, m), "married-after-death", who,
                                     f"Marriage ({m}) after death ({p.death}).", penalty=2))
