@@ -253,6 +253,18 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
         pr = s.persona
         if pr is None:
             ev.role = "-"
+            # a researcher's own title ("Casamento civil de José Garcia Duarte e Thereza…",
+            # "Óbito de Maria de Carvalho…") says what the document is and whom it names
+            title = s.title or ""
+            if any(nm.ocr_tokens_contain(n, title.split())[0] for n in person.names):
+                low = nm.strip_accents(title).lower()
+                for words, ev_type in ((("batismo", "baptism", "nascimento", "birth", "christening",
+                                         "bautismo", "taufe", "doop"), "Birth"),
+                                       (("casamento", "marriage", "matrimonio", "trouw", "heirat"), "Marriage"),
+                                       (("obito", "death", "sepult", "burial", "falecimento",
+                                         "defuncion", "overlijden"), "Death")):
+                    if any(w in low for w in words):
+                        ev.covers.add(ev_type)
             evals.append(ev)
             continue
         ev.event = pr.event_type
@@ -389,6 +401,8 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                                                 f"the tree's '{tf.date}'. Check that the record is not "
                                                 "about a namesake (e.g. a son).", penalty=1))
                             ev.notes.append(f"date far from tree {f.type}")
+                    elif (lo > tol or hi < -tol) and str(tf.date.year) in (s.title or ""):
+                        ev.notes.append(f"index date {f.date} disagrees with the source title")
                     elif lo > tol or hi < -tol:
                         issues.append(Issue("warning", "date-conflict", person.id,
                                             f"{f.type} in record is {f.date} but tree has "

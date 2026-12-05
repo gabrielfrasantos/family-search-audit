@@ -201,3 +201,30 @@ def test_civil_marriage_with_couple_fact_is_not_wrong_time():
     ev = r.evals["Z"][0]
     assert ev.role == "spouse" and "Marriage" in ev.covers
     assert not any("marriage record" in l.title.lower() for l in r.leads if l.person_id == "Z")
+
+
+# ------------------------------------------------------------- generation 4 review
+def test_researcher_titles_cover_events_and_index_typos_are_not_conflicts():
+    c = FakeClient()
+    c.add(gx_person("G", "Genesio Rodrigues Dos Santos", "Male",
+                    [gx_fact("Birth", "15 June 1899", "+1899-06-15"),
+                     gx_fact("Death", "23 October 1975", "+1975-10-23")]))
+    c.add(gx_person("M", "Maria Aparecida De Carvalho", "Female", [gx_fact("Birth", "1913", "+1913")]))
+    c.marry("G", "M")
+    c.source("G", "S1", "Casamento civil de Genesio Rodrigues dos Santos e Maria de Carvalho, Bauru",
+             "https://www.familysearch.org/ark:/61903/3:1:3Q9M-CSKT-4DH4")
+    c.personas["OB"] = persona(("p", "Genesio Rodrigues dos Santos", "Male",
+                                [gx_fact("Death", "1723", "+1723"), gx_fact("Birth", "1899", "+1899")]))
+    c.source("G", "S2", "Óbito de Genesio Rodrigues dos Santos, Bauru (SP), 23 out 1975",
+             "https://familysearch.org/ark:/61903/1:1:OB")
+    r = run(c, "G")
+    assert "date-conflict" not in codes(r, "G")
+    titles = [l.title for l in r.leads if l.person_id == "G"]
+    assert not any("marriage record" in t.lower() for t in titles)
+    assert not any(t.startswith("Read the image") for t in titles)
+
+
+def test_hint_url_comes_from_entry_id():
+    from fsaudit.leads import parse_hints
+    h = parse_hints({"entries": [{"title": "Brazil, Baptisms", "id": "https://familysearch.org/ark:/61903/1:1:HKWN-SYT2"}]})
+    assert h == [("Brazil, Baptisms", "https://familysearch.org/ark:/61903/1:1:HKWN-SYT2")]
