@@ -449,3 +449,109 @@ def test_researcher_note_naming_another_wife_is_flagged():
 
 def test_researcher_note_naming_the_tree_wife_is_fine():
     assert "source-other-couple" not in _domingos("Filho de Domingos Francisco e de sua mulher Maria Antonia")
+
+
+# ------------------------------------------------------------- re-run of gens 3-14
+def test_own_baptism_when_father_and_son_share_a_name():
+    """Maria Garcia de Souza (b. 25 Jul 1868): her father and her son are both Gabriel de
+    Souza Nogueira. Her own baptism is not a grandchild's."""
+    c = FakeClient()
+    c.add(gx_person("M", "Maria Garcia de Souza", "Female",
+                    [gx_fact("Birth", "25 de julho de 1868", "+1868-07-25")]))
+    c.add(gx_person("G", "Gabriel de Souza Nogueira", "Male", [gx_fact("Birth", "1896", "+1896")]))
+    c.child_of("G", "M")
+    c.personas["R"] = persona(("c", "Maria de Souza Nogueira", "Female",
+                               [gx_fact("Christening", "6 de setembro de 1868", "+1868-09-06"),
+                                gx_fact("Birth", "25 de julho de 1868", "+1868-07-25")]),
+                              [("f", "Gabriel de Souza Nogueira", "Male"), ("m", "Maria Luiza do Rozario", "Female")],
+                              [("ParentChild", "f", "c"), ("ParentChild", "m", "c")])
+    c.source("M", "S1", "Maria de Souza Nogueira", "https://familysearch.org/ark:/61903/1:1:R")
+    r = run(c, "M")
+    assert "source-wrong-time" not in codes(r, "M")
+    assert r.evals["M"][0].role == "principal"
+
+
+def test_entry_whose_birth_and_christening_disagree_gets_no_verdict():
+    """Pouso Alegre: Domingos, son of Mariana Garcia de Souza (b. 1819), baptised 13 Jul 1839;
+    the index says christening 1800, birth 1830."""
+    c = FakeClient()
+    c.add(gx_person("M", "Mariana Garcia de Souza", "Female",
+                    [gx_fact("Birth", "24 de fevereiro de 1819", "+1819-02-24")]))
+    c.personas["R"] = persona(("c", "", "Male", [gx_fact("Christening", "13 July 1800", "+1800-07-13"),
+                                                 gx_fact("Birth", "1 de julho de 1830", "+1830-07-01")]),
+                              [("f", "dos Santos", "Male"), ("m", "Garcia de Souza", "Female")],
+                              [("ParentChild", "f", "c"), ("ParentChild", "m", "c"), ("Couple", "f", "m")])
+    c.source("M", "S1", "Garcia de Souza", "https://familysearch.org/ark:/61903/1:1:R")
+    assert "source-wrong-time" not in codes(run(c, "M"), "M")
+
+
+def test_childs_baptism_with_surname_only_parents_is_not_wrong_time():
+    """Candido Alcebíades Carneiro (b. 1804): baptism of son Domingos Candido Carneiro, 1838,
+    parents indexed as 'Carneiro' and 'de Jesus'."""
+    c = FakeClient()
+    c.add(gx_person("C", "Candido Alcebíades Carneiro", "Male", [gx_fact("Birth", "1804", "+1804")]))
+    c.add(gx_person("D", "Domingos Candido Carneiro", "Male", [gx_fact("Birth", "1838", "+1838")]))
+    c.child_of("D", "C")
+    c.personas["R"] = persona(("c", "Domingos Candido Carneiro", "Male",
+                               [gx_fact("Christening", "19 August 1838", "+1838-08-19")]),
+                              [("f", "Carneiro", "Male"), ("m", "de Jesus", "Female")],
+                              [("ParentChild", "f", "c"), ("ParentChild", "m", "c")])
+    c.source("C", "S1", "Domingos Candido Carneiro", "https://familysearch.org/ark:/61903/1:1:R")
+    r = run(c, "C")
+    assert "source-wrong-time" not in codes(r, "C")
+
+
+def test_sons_baptism_indexed_by_given_name_only():
+    """Francisco Garcia Duarte (b. c1783): 'Francisco', christened 1819, son of 'Gariça Duarte'."""
+    c = FakeClient()
+    c.add(gx_person("F", "Francisco Garcia Duarte", "Male", [gx_fact("Birth", "about 1783", "A+1783")]))
+    c.add(gx_person("S", "Francisco Garcia Duarte", "Male", [gx_fact("Birth", "1819", "+1819")]))
+    c.child_of("S", "F")
+    c.personas["R"] = persona(("c", "Francisco", "Male", [gx_fact("Christening", "1819", "+1819")]),
+                              [("f", "Gariça Duarte", "Male"), ("m", "Luiza Joaquina", "Female")],
+                              [("ParentChild", "f", "c"), ("ParentChild", "m", "c")])
+    c.source("F", "S1", "Francisco", "https://familysearch.org/ark:/61903/1:1:R")
+    assert "source-wrong-time" not in codes(run(c, "F"), "F")
+
+
+def _joanna(note=""):
+    """Groom's marriage, 1823: the index gives his mother Joanna Maria the bride's parents."""
+    c = FakeClient()
+    c.add(gx_person("J", "Joanna Maria de Souza", "Female", [gx_fact("Birth", "1785", "+1785")]))
+    c.add(gx_person("F", "José Garcia Duarte", "Male", []))
+    c.add(gx_person("M", "Maria das Neves Freitas", "Female", []))
+    c.child_of("J", "F", "M")
+    c.personas["R"] = persona(("b", "Joanna Maria", "Female", [gx_fact("Marriage", "1823", "+1823")]),
+                              [("g", "Joze Vinancio Carneiro", "Male"), ("bf", "Domingos Pereira dos Santos", "Male"),
+                               ("bm", "Anna Ignacia", "Female")],
+                              [("Couple", "g", "b"), ("ParentChild", "bf", "b"), ("ParentChild", "bm", "b")])
+    c.source("J", "766N-YVX", "Joanna Maria", "https://familysearch.org/ark:/61903/1:1:R")
+    if note:
+        c.person_note("J", note)
+    return codes(run(c, "J"), "J")
+
+
+def test_parent_conflict_is_a_problem_without_a_note():
+    assert "parents-conflict" in _joanna()
+
+
+def test_record_discussed_in_a_note_is_only_info():
+    r = _joanna("Indice 766N-YVX: pais trocados; o indice junta Joanna Maria aos pais da noiva.")
+    assert "parents-conflict" not in r and "reviewed-in-note" in r
+
+
+def test_namesake_sons_marriage_naming_both_parents():
+    """1819: Anacleta Rosa marries José Garcia, son of José Garcia and Maria das Neves;
+    José Garcia Duarte (d. 1802) was married to Maria das Neves Freitas."""
+    c = FakeClient()
+    c.add(gx_person("J", "José Garcia Duarte", "Male",
+                    [gx_fact("Birth", "1733", "+1733"), gx_fact("Death", "22 Fevereiro 1802", "+1802-02-22")]))
+    c.add(gx_person("M", "Maria das Neves Freitas", "Female", []))
+    c.marry("J", "M")
+    c.personas["R"] = persona(("a", "Anacleta Rosa", "Female", [gx_fact("Marriage", "17 de maio de 1819", "+1819-05-17")]),
+                              [("g", "José Garcia", "Male"), ("gf", "José Garcia", "Male"), ("gm", "Maria Das Neves", "Female")],
+                              [("Couple", "g", "a"), ("ParentChild", "gf", "g"), ("ParentChild", "gm", "g"),
+                               ("Couple", "gf", "gm")])
+    c.source("J", "S1", "Anacleta Rosa", "https://familysearch.org/ark:/61903/1:1:R")
+    r = run(c, "J")
+    assert "source-wrong-time" not in codes(r, "J")

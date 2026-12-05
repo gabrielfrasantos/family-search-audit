@@ -245,6 +245,7 @@ class Person:
     sources: list[SourceRef] = field(default_factory=list)
     role: str = ""            # focus | parent | spouse | child | sibling | grandparent | spouse-parent
     loaded_sources: bool = False
+    notes: str = ""                  # text of the person's tree notes (researchers' findings)
 
     @property
     def url(self) -> str:
@@ -547,4 +548,8 @@ def load_sources(client, person: Person, read_personas: bool = True,
                 s.persona = Persona.from_gx(s.persona_ark, pdata)
         s.kind = classify_source(s)
         person.sources.append(s)
+    get_notes = getattr(client, "notes", None)
+    nd = (get_notes(person.id) if get_notes else None) or {}
+    person.notes = " ".join(f"{n.get('subject', '')} {n.get('text', '')}"
+                            for p in nd.get("persons", []) or [] for n in p.get("notes", []) or [])
     person.loaded_sources = True

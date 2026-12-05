@@ -54,6 +54,7 @@ class FakeClient:
         self.couples: list[tuple[str, str, dict | None]] = []   # (a, b, marriage fact)
         self.sources_: dict[str, list[tuple[str, str, str, list[str]]]] = {}  # pid -> [(id,title,about,tags)]
         self.notes_: dict[str, str] = {}
+        self.person_notes_: dict[str, str] = {}
         self.personas: dict[str, dict] = {}
         self.texts: dict[str, str] = {}
         self.blobs: dict[str, bytes] = {}
@@ -77,7 +78,14 @@ class FakeClient:
         if note:
             self.notes_[sid] = note
 
+    def person_note(self, pid: str, text: str):
+        self.person_notes_[pid] = text
+
     # API surface used by fsaudit
+    def notes(self, pid):
+        t = self.person_notes_.get(pid)
+        return {"persons": [{"id": pid, "notes": [{"subject": "", "text": t}]}]} if t else None
+
     def person(self, pid):
         self.calls += 1
         pid = self.merged.get(pid, pid)          # FamilySearch redirects a merged ID

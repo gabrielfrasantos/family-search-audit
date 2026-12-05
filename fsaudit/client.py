@@ -187,6 +187,9 @@ class FamilySearchClient:
     def sources(self, pid: str) -> Optional[dict]:
         return self.get_json(f"/platform/tree/persons/{pid}/sources")
 
+    def notes(self, pid: str) -> Optional[dict]:
+        return self.get_json(f"/platform/tree/persons/{pid}/notes")
+
     def persona(self, ark_id: str) -> Optional[dict]:
         return self.get_json(f"/platform/records/personas/{ark_id}")
 
