@@ -153,6 +153,7 @@ class SourceRef:
     citation: str = ""
     tags: list[str] = field(default_factory=list)
     persona: Optional[Persona] = None
+    notes: str = ""              # researcher's note text on the source
     kind: str = "other"          # record | image | tree | other
 
     @property
@@ -535,6 +536,7 @@ def load_sources(client, person: Person, read_personas: bool = True,
             about=d.get("about", "") or "",
             citation=((d.get("citations") or [{}])[0].get("value", "")) or "",
             tags=[short_type(t.get("resource", "")) for t in ref.get("tags", []) or []],
+            notes=" ".join(n.get("text", "") or "" for n in d.get("notes", []) or []),
         )
         if read_personas and s.persona_ark:
             pdata = client.persona(s.persona_ark.split(":", 2)[-1])
