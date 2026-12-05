@@ -129,7 +129,8 @@ def build_leads(fam: Family, evals: dict[str, list[SourceEval]], hints: dict[str
                               _search_links(p, "death", d.date.year if d.date else None, d.place)))
         for e in ev:
             if e.source.kind == "image" or (e.source.persona and e.match and e.match.level == "single"):
-                if e.source.image_ark:
+                described = any(nm.ocr_tokens_contain(n, (e.source.title or "").split())[0] for n in p.names)
+                if e.source.image_ark and not described:   # a title naming the person = already read
                     leads.append(Lead(pid, 3, f"Read the image of '{e.source.title[:60]}'",
                                       "Only indexed with a single name or not indexed: read the "
                                       "entry for parents, godparents and origin.",
@@ -152,5 +153,6 @@ def parse_hints(data: dict | None) -> list[tuple[str, str]]:
                     if "ark:" in u:
                         url = u
                         break
+        url = url or (e.get("id", "") if "ark:" in e.get("id", "") else "")
         out.append((title or url, url or e.get("id", "")))
     return out
