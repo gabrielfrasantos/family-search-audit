@@ -1,6 +1,7 @@
 """Consistency checks for a person and their direct relatives."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -260,6 +261,11 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                     m = full
             else:
                 m = nm.best_match(rec_name, person.names)
+            if not m.ok and _medieval(person):
+                # before ~1550 surnames were not fixed ("Alix de France" = "Alix Capet")
+                g = nm.compare_given(rec_name, person.name)
+                if g.ok:
+                    m = nm.NameMatch(min(g.score, 0.7), "single", "given name only (medieval)")
             if best is None or m.score > best.score:
                 best, best_id = m, lid
         # A son named after his father (or a daughter after her mother) matches the parent's
@@ -273,38 +279,43 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                               if f.type in BIRTH_TYPES and f.date), None)
             if pm.ok and rec_birth and abs(years_between(person.birth, rec_birth)) <= 3:
                 best, best_id = pm, pr.principal_id
-        # The main person of a baptism/death cannot be this person if the dates are
-        # decades apart: it is a namesake, usually a son named after his father (or a
-        # daughter after her mother). Then this person is one of the other people in the
-        # record, if any matches; otherwise the record is not about them.
-        if best_id == pr.principal_id and best and best.ok and best.level in ("single", "weak"):
-            rec_ev = next((f.date for f in pr.principal_facts if f.date and
-                           f.type in BIRTH_TYPES + DEATH_TYPES), None)
-            rec_type = next((f.type for f in pr.principal_facts if f.date and
-                             f.type in BIRTH_TYPES + DEATH_TYPES), "")
-            mine = person.birth if rec_type in BIRTH_TYPES else person.death
-            if rec_ev and mine:
-                lo, hi = span(mine, rec_ev)
-                if lo > 15 or hi < -15:
-                    alt, alt_id = None, ""
-                    for lid, rec_name in pr.names.items():
-                        if lid == pr.principal_id or not rec_name.strip():
-                            continue
-                        if pr.genders.get(lid) and person.gender and \
-                                pr.genders[lid][:1].lower() != person.gender[:1].lower():
-                            continue
-                        m = nm.best_match(rec_name, person.names)
-                        if not m.ok:
-                            g = nm.compare_given(rec_name, person.name)
-                            m = g if g.ok else m
-                        if m.ok and (alt is None or m.score > alt.score):
-                            alt, alt_id = m, lid
-                    ev.notes.append(f"main person '{pr.principal_name}' is a namesake "
-                                    f"({rec_type} {rec_ev})")
-                    if alt is not None:
-                        best, best_id = alt, alt_id
-                    else:
-                        best = nm.NameMatch(0.0, "mismatch", "namesake: dates decades apart")
+        # Lifetime check. A record can only be about this person if its date fits their
+        # life. A main person decades away is a namesake (a son named after his father, or
+        # simply someone else with the same name); then the person may still be one of the
+        # other people in the entry (the parent), otherwise the record is not about them.
+        wrong_time = ""
+        if best and best.ok and best_id == pr.principal_id:
+            wrong_time = _outside_lifetime(person, pr, "principal")
+            if wrong_time:
+                alt, alt_id = None, ""
+                for lid, rec_name in pr.names.items():
+                    if lid == pr.principal_id or not rec_name.strip():
+                        continue
+                    if pr.genders.get(lid) and person.gender and \
+                            pr.genders[lid][:1].lower() != person.gender[:1].lower():
+                        continue
+                    m = nm.best_match(rec_name, person.names)
+                    if not m.ok:
+                        g = nm.compare_given(rec_name, person.name)
+                        m = g if g.ok else m
+                    if m.ok and (alt is None or m.score > alt.score) and \
+                            not _outside_lifetime(person, pr, pr.role_of(lid)):
+                        alt, alt_id = m, lid
+                ev.notes.append(f"main person '{pr.principal_name}' is a namesake ({wrong_time})")
+                if alt is not None:
+                    best, best_id, wrong_time = alt, alt_id, ""
+        elif best and best.ok:
+            wrong_time = _outside_lifetime(person, pr, pr.role_of(best_id))
+        if wrong_time:
+            ev.match = nm.NameMatch(best.score, "mismatch", "name fits, dates do not")
+            ev.matched_name, ev.role = pr.names.get(best_id, ""), "?"
+            issues.append(Issue("error", "source-wrong-time", person.id,
+                                f"Attached record '{pr.principal_name or s.title[:50]}' "
+                                f"({ev.event or 'record'}) does not fit this person's lifetime: "
+                                f"{wrong_time}. It is about someone else with the same name; "
+                                "detach it (or move it to the right person).", penalty=2))
+            evals.append(ev)
+            continue
         ev.match, ev.matched_name = best, pr.names.get(best_id, "")
         ev.role = pr.role_of(best_id) if best and best.ok else "?"
         if not best or not best.ok:
@@ -518,6 +529,65 @@ def missing_fact_sources(person: Person, evals: list[SourceEval]) -> list[Issue]
                             f"No source documents the {' or the '.join(missing)}.",
                             penalty=0.5 * len(missing)))
     return issues
+
+
+MEDIEVAL_YEAR = 1550
+
+
+def _medieval(person: Person) -> bool:
+    d = person.birth or person.death
+    return bool(d and d.year < MEDIEVAL_YEAR)
+
+
+_RANGE = re.compile(r"\b(1[0-9]{3}|20[0-9]{2})\s*[-–]\s*(1[0-9]{3}|20[0-9]{2})\b")
+
+
+def _outside_lifetime(person: Person, pr, role: str) -> str:
+    """Why the record cannot be about this person in this role, or '' if it can."""
+    b, d = person.birth, person.death
+    facts = [f for f in pr.principal_facts if f.date]
+    ev = next((f for f in facts if f.type in BIRTH_TYPES + DEATH_TYPES + ("Marriage",)), None) \
+        or (facts[0] if facts else None)
+    if ev is None:
+        # undated entry: use the collection's years ("..., 1500-2022") as a last resort
+        m = _RANGE.search(pr.collection or "")
+        if m and (d or b):
+            first = int(m.group(1))
+            last_alive = d.year if d else b.year + 100
+            if first > last_alive + 150:
+                return f"the collection starts in {first}, {first - last_alive} years after their lifetime"
+        return ""
+    when = ev.date
+    if role == "principal":
+        if ev.type in BIRTH_TYPES and b:
+            lo, hi = span(b, when)
+            if lo > 15 or hi < -15:
+                return f"{ev.type} {when} vs birth {b}"
+        elif ev.type in DEATH_TYPES:
+            if d:
+                lo, hi = span(d, when)
+                if (lo > 15 or hi < -15) and d.qualifier not in ("before", "after"):
+                    return f"{ev.type} {when} vs death {d}"
+            if b:
+                lo, hi = span(b, when)
+                if hi < 0 or lo > 110:
+                    return f"{ev.type} {when} vs birth {b}"
+        elif ev.type == "Marriage" and b:
+            lo, hi = span(b, when)
+            if hi < 10 or lo > 90:
+                return f"marriage {when} vs birth {b}"
+        return ""
+    # other roles (parent, spouse, grandparent...): the entry must fall within their life
+    if b:
+        _, hi = span(b, when)
+        if hi < 10:
+            return f"{ev.type} {when}, before they were 10 (born {b})"
+    if d and d.qualifier != "after":
+        lo, _ = span(d, when)
+        limit = 2 if (role == "parent" and ev.type in BIRTH_TYPES) else 90
+        if lo > limit:
+            return f"{ev.type} {when}, {lo:.0f} years after their death ({d})"
+    return ""
 
 
 def _tree_fact_for(person: Person, rec_fact: Fact) -> Optional[Fact]:
