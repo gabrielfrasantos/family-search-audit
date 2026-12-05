@@ -1,0 +1,151 @@
+"""Regressions from the review of the generation 3–30 run (5 Dec 2026)."""
+from fsaudit import names as nm
+from fsaudit.audit import Options, run_audit
+from fsaudit.model import Persona, SourceRef, classify_source
+
+from .fake import FakeClient, gx_fact, gx_person, persona
+
+
+def run(c, pid):
+    return run_audit(c, pid, Options(hints=False), log=lambda *_: None)
+
+
+def codes(r, pid):
+    return [i.code for i in r.issues if i.person_id == pid]
+
+
+# ------------------------------------------------------------- records outside a lifetime
+def _person_with_record(birth, rec_name, rec_fact, parents=()):
+    c = FakeClient()
+    c.add(gx_person("A", "Antonio dos Santos Quintano", "Male",
+                    [gx_fact("Birth", f"about {birth}", f"A+{birth}")]))
+    c.add(gx_person("F", "Manuel da Silva", "Male", []))
+    c.add(gx_person("M", "Ana Ramos", "Female", []))
+    c.child_of("A", "F", "M")
+    others = [(f"p{i}", n, "Male" if i == 0 else "Female") for i, n in enumerate(parents)]
+    c.personas["R"] = persona(("c", rec_name, "Male", [rec_fact]), others,
+                              [("ParentChild", o[0], "c") for o in others])
+    c.source("A", "S1", "Record", "https://familysearch.org/ark:/61903/1:1:R")
+    return c
+
+
+def test_namesake_born_136_years_earlier_is_wrong_record_not_wrong_parents():
+    r = run(_person_with_record(1856, "Antonio dos Santos Quintano",
+                                gx_fact("Birth", "1720", "+1720"),
+                                ["Joaquim da Silva Quintana", "Adelia Varelli"]), "A")
+    assert "source-wrong-time" in codes(r, "A")
+    assert "parents-conflict" not in codes(r, "A")
+    assert "date-conflict" not in codes(r, "A")
+    assert r.scores["A"].document == 0           # the wrong record is not evidence
+
+
+def test_same_record_within_lifetime_still_counts():
+    r = run(_person_with_record(1856, "Antonio dos Santos Quintano",
+                                gx_fact("Birth", "1857", "+1857"), ["Manuel da Silva", "Ana Ramos"]), "A")
+    assert "source-wrong-time" not in codes(r, "A")
+    assert r.scores["A"].link == 2
+
+
+def test_father_with_full_name_match_on_sons_baptism():
+    """Francisco Garcia Duarte (b. ~1783) with his son's 1821 baptism indexed as
+    'Francisco Garcia': the father is a parent in that record, not its main person."""
+    c = FakeClient()
+    c.add(gx_person("F", "Francisco Garcia Duarte", "Male", [gx_fact("Birth", "about 1783", "A+1783")]))
+    c.add(gx_person("S", "Francisco Garcia Duarte", "Male", [gx_fact("Birth", "1821", "+1821")]))
+    c.child_of("S", "F")
+    c.personas["B"] = persona(("c", "Francisco Garcia", "Male", [gx_fact("Christening", "1821", "+1821")]),
+                              [("f", "Francisco Garcia Duarte", "Male")], [("ParentChild", "f", "c")])
+    c.source("F", "S1", "Batismo 1821", "https://familysearch.org/ark:/61903/1:1:B")
+    r = run(c, "F")
+    ev = r.evals["F"][0]
+    assert ev.role == "parent" and ev.supports_child == "S"
+    assert not {"date-conflict", "parents-conflict", "source-wrong-time"} & set(codes(r, "F"))
+
+
+def test_19th_century_notice_attached_to_medieval_earl():
+    c = FakeClient()
+    c.add(gx_person("H", 'Henry l Sinclair "Earl of Orkney,"', "Male",
+                    [gx_fact("Birth", "1342", "+1342"), gx_fact("Death", "1408", "+1408")]))
+    c.personas["N"] = persona(("p", "Henry Sinclair", "Male", [gx_fact("Marriage", "1851", "+1851")]),
+                              collection="British Newspaper Archive, Family Notices")
+    c.source("H", "S1", 'John Mathewson, "British Newspaper Archive, Family Notices"',
+             "https://familysearch.org/ark:/61903/1:1:N")
+    r = run(c, "H")
+    assert "source-wrong-time" in codes(r, "H")
+    assert r.scores["H"].document == 0
+
+
+# ------------------------------------------------------------- what counts as primary
+def _src(title, collection=None, about=""):
+    s = SourceRef(id="x", title=title, about=about)
+    if collection is not None:
+        s.persona = Persona(ark="1:1:X", collection=collection)
+    return s
+
+
+def test_compiled_collections_are_not_primary():
+    assert classify_source(_src("Rudolf I", "United States, Wikipedia, Prominent Persons Index, 1500-2022")) == "tree"
+    assert classify_source(_src("The Scots peerage :", about="https://www.familysearch.org/ark:/61903/3:1:3QS7-L9C5")) == "tree"
+    assert classify_source(_src("Batismo", "Brasil, Minas Gerais, Registros da Igreja Católica, 1706-2018")) == "record"
+    assert classify_source(_src("Taufe", "Deutschland, Baden, Erzbistum Freiburg, katholische Kirchenbücher, 1463-1931")) == "record"
+    assert classify_source(_src("Óbito", "Brazil, Minas Gerais, Religious Records")) == "record"   # no 'igi' false hit
+
+
+def test_wikipedia_index_does_not_make_a_medieval_king_proven():
+    c = FakeClient()
+    c.add(gx_person("R", "Rudolf I. von Habsburg römisch-deutscher König", "Male",
+                    [gx_fact("Birth", "1218", "+1218"), gx_fact("Death", "1291", "+1291")]))
+    c.personas["W"] = persona(("p", "Rudolf I", "Male", [gx_fact("Death", "1291", "+1291")]),
+                              collection="United States, Wikipedia, Prominent Persons Index, 1500-2022")
+    c.source("R", "S1", 'Rudolf I, "United States, Wikipedia, Prominent Persons Index, 1500-2022"',
+             "https://familysearch.org/ark:/61903/1:1:W")
+    s = run(c, "R").scores["R"]
+    assert s.document <= 1 and s.total < 5
+
+
+# ------------------------------------------------------------- medieval names
+def test_titles_numbers_and_nicknames_are_ignored():
+    assert nm.compare('Henry l Sinclair "Earl of Orkney,"', "Henry Sinclair").ok
+    assert nm.compare("Vasco II Martins da Cunha , O Velho", "Vasco Martins da Cunha").level == "exact"
+    assert nm.compare("Rey Alfonso VI de León", "Alfonso VI").ok
+    assert nm.compare("Capitão Antônio do Valle Ribeiro", "Antonio do Valle Ribeiro").level == "exact"
+    assert nm.compare("Marquesa Cubas", "Marquesa Cubas").level == "exact"     # a name, not a title
+
+
+def test_one_letter_slip_in_given_name():
+    assert nm.compare("Amedee de Montfaucon III", "Amadee De Montfaucon").ok
+    assert not nm.compare("Maria Silva", "Marta Silva").ok
+
+
+def test_medieval_records_match_on_given_name():
+    c = FakeClient()
+    c.add(gx_person("X", "Alix de France Comtesse consort De Blois", "Female",
+                    [gx_fact("Birth", "1150", "+1150"), gx_fact("Death", "1197", "+1197")]))
+    c.personas["D"] = persona(("p", "Alix Capet", "Female", [gx_fact("Death", "1197", "+1197")]),
+                              collection="France, Registres Paroissiaux")
+    c.source("X", "S1", "Alix Capet", "https://familysearch.org/ark:/61903/1:1:D")
+    r = run(c, "X")
+    assert "source-other-person" not in codes(r, "X")
+
+
+def test_unrelated_medieval_record_still_flagged():
+    c = FakeClient()
+    c.add(gx_person("X", "Adelheid van Leuven", "Female",
+                    [gx_fact("Birth", "1103", "+1103"), gx_fact("Death", "1151", "+1151")]))
+    c.personas["D"] = persona(("p", "Cecilia Bigod d'Aubigny", "Female", [gx_fact("Death", "1151", "+1151")]),
+                              collection="England, Registers")
+    c.source("X", "S1", "Cecilia", "https://familysearch.org/ark:/61903/1:1:D")
+    assert "source-other-person" in codes(run(c, "X"), "X")
+
+
+# ------------------------------------------------------------- line confidence
+def test_line_confidence_multiplies_links():
+    from types import SimpleNamespace as NS
+    from fsaudit.tree_report import compute_chains
+    anc = [NS(id=f"P{n}", ahnen=[n], generation=n.bit_length()) for n in (1, 2, 3, 4, 5)]
+    link = {"P1": 2.0, "P2": 1.0, "P3": 0.5}
+    summaries = {k: {"score": {"link": v}} for k, v in link.items()}
+    tr = NS(ancestors=anc, summaries=summaries)
+    ch, _ = compute_chains(tr)
+    assert ch["P2"] == 0.95 and ch["P3"] == 0.95
+    assert round(ch["P4"], 3) == round(0.95 * 0.6, 3)      # through P2 (link 1)

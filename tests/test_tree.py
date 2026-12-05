@@ -102,8 +102,11 @@ def test_generation_range_and_report(tmp_path):
     assert {s["generation"] for s in tr.summaries.values()} == {2, 3}
     assert (tmp_path / "tree_P1" / "family_P4.html").exists()
     html = (tmp_path / "tree_P1.html").read_text(encoding="utf-8")
-    assert "Generation 3" in html and "Person7 Silva" in html
-    problems = html.split("Problems and checks across the tree")[1].split("Research leads")[0]
+    assert "Generation 3" in html and "gen_03.html" in html and "gen_01.html" not in html
+    gen3 = (tmp_path / "tree_P1" / "gen_03.html").read_text(encoding="utf-8")
+    assert "Person7 Silva" in gen3 and "Person2 Silva" not in gen3.split("<h2>Ancestors")[1]
+    assert (tmp_path / "tree_P1" / "gen_02.md").exists()
+    problems = gen3.split("Problems and checks")[1].split("Research leads")[0]
     assert "Person1 Silva" not in problems and "Person8 Silva" not in problems   # out of range
     assert any("auditing" in m and "gen 3" in m for m in logs)          # progress is logged
     assert any("left" in m for m in logs)                                # with an ETA

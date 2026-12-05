@@ -75,11 +75,38 @@ def strip_accents(s: str) -> str:
     return "".join(c for c in s if not unicodedata.combining(c))
 
 
+# Titles, ranks and connectors that are not part of the name ("Rey Alfonso VIII",
+# "Comtesse Alix", "Capitão Antônio", "Henry Earl of Orkney"). Real given names that look
+# like titles (Marquesa, Regina, Duarte) are deliberately left out.
+TITLES = {
+    "rey", "rei", "roi", "re", "king", "queen", "rainha", "reina", "konig", "konigin",
+    "emperor", "empress", "imperador", "imperatriz", "kaiser", "imperatoris",
+    "prince", "princess", "principe", "princesa", "infante", "infanta", "furst", "furstin",
+    "dom", "don", "dona", "dna", "sir", "lady", "lord", "dame", "sire", "earl", "count",
+    "countess", "comte", "comtesse", "conde", "condessa", "condesa", "duke", "duchess",
+    "duque", "duquesa", "duc", "duchesse", "herzog", "herzogin", "graf", "grafin", "baron",
+    "baroness", "barao", "baronesa", "senhor", "senor", "seigneur", "signore", "sieur",
+    "margrave", "markgraf", "landgraf", "pfalzgraf", "viscount", "visconde", "vizconde",
+    "consort", "consorte", "regent", "khagan", "khan", "gaon", "nasi", "exilarch",
+    "capitao", "capitan", "alferes", "sargento", "tenente", "coronel", "major", "padre",
+    "frei", "fr", "rev", "reverendo", "vigario", "mestre", "dr", "doutor",
+    "of", "von", "vom", "zu", "zur", "van", "der", "den", "the", "af", "ab", "ap",
+}
+_ROMAN = re.compile(r"^(?:x{0,3})(?:ix|iv|v?i{0,3})$")
+
+
 def _raw_tokens(name: str) -> list[str]:
-    s = strip_accents(name or "").lower()
+    s = name or ""
+    s = re.sub(r"[\"“”«»][^\"“”«»]*[\"“”«»]?", " ", s)     # quoted nicknames: "El noble"
+    s = re.sub(r"\([^)]*\)", " ", s)                        # (alias)
+    if s.count(",") and len(s.split(",")[0].split()) >= 2:   # "Vasco Martins da Cunha, O Velho"
+        s = s.split(",")[0]
+    s = strip_accents(s).lower()
     s = s.replace("ª", "a").replace("º", "o")
     s = re.sub(r"[^a-z\s.]", " ", s)
-    return [t.strip(".") for t in s.split() if t.strip(".")]
+    toks = [t.strip(".") for t in s.split() if t.strip(".")]
+    out = [t for t in toks if t not in TITLES and not (_ROMAN.match(t) and t not in ("", "d", "e"))]
+    return out or toks
 
 
 def canon(token: str) -> str:
@@ -179,7 +206,30 @@ def _given_one(x: str, y: str) -> float:
         return 0.4
     if short in long_ and len(long_) - len(short) >= 2:
         return 0.4
+    if min(len(x), len(y)) >= 5 and not (x in COMMON_GIVEN and y in COMMON_GIVEN) and _lev1(x, y):
+        return 0.9                       # one-letter slip: Amedee / Amadee, Bernardo / Bernado
     return _sim(x, y)
+
+
+def _lev1(a: str, b: str) -> bool:
+    """True if a and b differ by at most one insertion, deletion or substitution."""
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) > len(b):
+        a, b = b, a
+    i = j = diff = 0
+    while i < len(a) and j < len(b):
+        if a[i] != b[j]:
+            diff += 1
+            if diff > 1:
+                return False
+            if len(a) == len(b):
+                i += 1
+            j += 1
+        else:
+            i += 1
+            j += 1
+    return diff + (len(b) - j) + (len(a) - i) <= 1
 
 
 def given_sim(a: tuple[str, ...], b: tuple[str, ...]) -> float:

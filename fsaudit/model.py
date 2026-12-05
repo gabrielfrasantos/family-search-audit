@@ -167,24 +167,50 @@ class SourceRef:
         return self.about if (self.about or "").startswith("http") else ""
 
 
-TREE_WORDS = ("family tree", "árvore", "arvore", "genealogies", "geni", "myheritage",
-              "wikitree", "ancestry member", "public member", "pedigree", "find a grave",
-              "billiongraves", "compiled", "ancestral file", "family group")
-RECORD_WORDS = ("church", "igreja", "catholic", "católica", "catolica", "parish", "paroquia",
-                "paróquia", "civil", "registro", "registros", "registration", "baptism",
-                "batismo", "batismos", "christening", "marriage", "casamento", "matrim",
-                "death", "óbito", "obito", "burial", "census", "censo", "immigration",
-                "imigração", "passport", "passaporte", "notarial", "inventário", "inventario")
+# Compiled or derived material: other people's research, indexes of indexes, printed
+# genealogies. Useful leads, never primary evidence.
+TREE_WORDS = ("family tree", "árvore", "arvore", "genealogies", "genealogy", "genealogia",
+              "genealogie", "généalogie", "geni.com", "myheritage", "wikitree", "ancestry member",
+              "public member", "pedigree", "find a grave", "billiongraves", "compiled",
+              "ancestral file", "family group", "wikipedia", "prominent persons", "peerage",
+              "nobiliário", "nobiliario", "nobiliaire", "linhagens", "linajes", "adelslexikon",
+              "stammtafel", "europäische stammtafeln", "dictionary of", "biographical",
+              "biografia", "biographie", "who's who", "family histor", "história da família",
+              "historia genealógica", "historia genealogica", "community trees",
+              "international genealogical index", "rootsweb", "worldconnect",
+              "one world tree", "family data collection", "millennium file", "u.s. and international marriage")
+
+# Archive series: registers made at the time by a church, a state, a notary or a court.
+RECORD_WORDS = ("church", "igreja", "catholic", "católica", "catolica", "católicos", "parish",
+                "paroquia", "paróquia", "parroquia", "parrocchia", "paroisse", "paroissiaux",
+                "kirchenbuch", "kirchenbücher", "kirche", "evangelisch", "kerk", "doop", "trouw",
+                "begraaf", "dtb", "civil", "registro", "registros", "registos", "registres",
+                "registri", "stato civile", "état civil", "etat civil", "standesamt",
+                "burgerlijke", "registration", "baptism", "batismo", "batismos", "bautismo",
+                "christening", "marriage", "casamento", "matrimonio", "matrim", "death",
+                "óbito", "obito", "defunciones", "burial", "sepultamento", "census", "censo",
+                "recensement", "volkszählung", "immigration", "imigração", "emigration",
+                "passport", "passaporte", "passenger", "notarial", "notariais", "notary",
+                "inventário", "inventario", "testamento", "probate", "wills", "court",
+                "tribunal", "military", "militar", "land records", "sesmaria", "naturaliza",
+                "newspaper", "jornal", "obituar")
 
 
 def classify_source(s: SourceRef) -> str:
+    """record = indexed archive entry · image = archive image without index ·
+    tree = compilation/derived · record-citation = citation of a record without a link ·
+    other = anything else (notes, books, web pages)."""
     text = f"{s.title} {s.citation} {s.persona.collection if s.persona else ''}".lower()
-    if any(w in text for w in TREE_WORDS):
+    if any(w in text for w in TREE_WORDS) or re.search(r"\b(geni|igi)\b", text):
         return "tree"
     if s.persona is not None:
-        return "record"
+        return "record" if any(w in text for w in RECORD_WORDS) or not s.persona.collection else "tree"
     if s.image_ark:
-        return "image"
+        # a film image can be a parish book or a printed book: trust it only when the title
+        # says it is a register (or says nothing)
+        title = (s.title or "").strip().lower()
+        return "image" if not title or any(w in text for w in RECORD_WORDS) or \
+            "batismo" in title or "óbito" in title else "other"
     if any(w in text for w in RECORD_WORDS):
         return "record-citation"
     return "other"
