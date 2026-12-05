@@ -284,6 +284,19 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                               if f.type in BIRTH_TYPES and f.date), None)
             if pm.ok and rec_birth and abs(years_between(person.birth, rec_birth)) <= 3:
                 best, best_id = pm, pr.principal_id
+        # Married women appear under their maiden name (and men sometimes under another
+        # surname): accept a given-name match when that person's partner in the record is
+        # this person's spouse in the tree.
+        if (not best or not best.ok) and spouse_ids:
+            tree_sp = _tree_names(fam, spouse_ids)
+            for lid, rec_name in pr.names.items():
+                if not nm.compare_given(rec_name, person.name).ok:
+                    continue
+                partners = [b2 if a2 == lid else a2 for a2, b2 in pr.couples if lid in (a2, b2)]
+                partners += [p2 for ps in pr.parents_of.values() if lid in ps for p2 in ps if p2 != lid]
+                if any(nm.best_match(pr.names.get(x, ""), tree_sp).ok for x in partners):
+                    best, best_id = nm.NameMatch(0.8, "weak", "given name + spouse match"), lid
+                    break
         # Namesake son: the main person has this person's name, but the record names this
         # person as the main person's parent and the tree has a child of that name (a son's
         # death naming "Domingos Rodrigues" as father). The person is the parent here.
@@ -599,14 +612,27 @@ def _outside_lifetime(person: Person, pr, role: str) -> str:
             if hi < 10 or lo > 90:
                 return f"marriage {when} vs birth {b}"
         return ""
-    # other roles (parent, spouse, grandparent...): the entry must fall within their life
-    if b:
+    # other roles (parent, spouse, grandparent...): judge the entry by its own event, not by
+    # the main person's birth year that civil indexes add to marriage and death entries
+    own = [f for f in facts if f.type in ("Christening", "Baptism", "Marriage") + DEATH_TYPES]
+    if pr.event_type in BIRTH_TYPES and not own:
+        own = [f for f in facts if f.type in BIRTH_TYPES]
+    if not own:
+        return ""
+    ev = own[0]
+    when = ev.date
+    if role == "parent" and ev.type in BIRTH_TYPES and b:
         _, hi = span(b, when)
         if hi < 10:
             return f"{ev.type} {when}, before they were 10 (born {b})"
+    if role == "spouse" and ev.type == "Marriage" and b:
+        _, hi = span(b, when)
+        if hi < 10:
+            return f"marriage {when}, before they were 10 (born {b})"
     if d and d.qualifier != "after":
         lo, _ = span(d, when)
-        limit = 2 if (role == "parent" and ev.type in BIRTH_TYPES) else 90
+        limit = 2 if (role == "parent" and ev.type in BIRTH_TYPES) else \
+            0.1 if (role == "spouse" and ev.type == "Marriage") else 90
         if lo > limit:
             return f"{ev.type} {when}, {lo:.0f} years after their death ({d})"
     return ""

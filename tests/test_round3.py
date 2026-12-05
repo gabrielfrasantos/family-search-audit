@@ -180,3 +180,24 @@ def test_sons_death_naming_the_father_is_parent_evidence():
     ev = r.evals["F"][0]
     assert ev.role == "parent" and ev.supports_child == "S"
     assert "date-far-from-bound" not in codes(r, "F")
+
+
+# ------------------------------------------------------------- generation 3 review
+def test_civil_marriage_with_couple_fact_is_not_wrong_time():
+    """Zeni (b. ~1941) and the civil marriage of Vital (b. 1937): the index puts the
+    groom's birth year on the main person and the marriage date on the couple."""
+    c = FakeClient()
+    c.add(gx_person("Z", "Zeni Francisco", "Female", [gx_fact("Birth", "about 1941", "A+1941")]))
+    c.add(gx_person("V", "Vital Francisco", "Male", [gx_fact("Birth", "27 June 1937", "+1937-06-27")]))
+    c.marry("Z", "V")
+    rec = persona(("v", "Vital Francisco", "Male", [gx_fact("Birth", "1937", "+1937")]),
+                  [("z", "Zeni de Carvalho Santos", "Female")], [("Couple", "v", "z")],
+                  collection="Brasil, São Paulo, Registro Civil, 1925-2023")
+    rec["relationships"][0]["facts"] = [gx_fact("Marriage", "12 de abril de 1958", "+1958-04-12")]
+    c.personas["M"] = rec
+    c.source("Z", "S1", "Casamento", "https://familysearch.org/ark:/61903/1:1:M")
+    r = run(c, "Z")
+    assert "source-wrong-time" not in codes(r, "Z")
+    ev = r.evals["Z"][0]
+    assert ev.role == "spouse" and "Marriage" in ev.covers
+    assert not any("marriage record" in l.title.lower() for l in r.leads if l.person_id == "Z")
