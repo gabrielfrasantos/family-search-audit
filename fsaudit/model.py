@@ -133,6 +133,15 @@ class Persona:
                 p.parents_of.setdefault(b, []).append(a)
             elif t == "Couple":
                 p.couples.append((a, b))
+                # civil marriage indexes keep the marriage on the couple, not on the people
+                for f in r.get("facts", []) or []:
+                    fact = Fact.from_gx(f)
+                    if fact.type in ("Marriage", "MarriageRegistration") and fact.date:
+                        fact.type = "Marriage"
+                        for who in (a, b):
+                            lst = p.facts.setdefault(who, [])
+                            if not any(x.type == "Marriage" for x in lst):
+                                lst.append(fact)
         return p
 
 
