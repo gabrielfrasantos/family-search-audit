@@ -393,3 +393,26 @@ def test_unrelated_record_with_a_different_day_is_still_flagged():
 def test_superscript_ending_after_a_dot_is_an_abbreviation():
     """Lisbon index 'Ant.O Vieira' for Antônio Vieira Dourado."""
     assert nm.compare("Ant.O Vieira", "Antônio Vieira Dourado").level in ("exact", "variant")
+
+
+# ------------------------------------------------------------- generation 13 review
+def _grandmother_case(year):
+    c = FakeClient()
+    c.add(gx_person("B", "Bárbara Garcia", "Female",
+                    [gx_fact("Birth", "1650", "+1650"), gx_fact("Death", "2 de junho de 1710", "+1710-06-02")]))
+    c.personas["R"] = persona(("c", "Mathias Gomez Fonseca", "Male", [gx_fact("Christening", f"1 Mar {year}", f"+{year}-03-01")]),
+                              [("f", "Serapio Gomez", "Male"), ("m", "Theresa Fonseca", "Female"),
+                               ("gf", "Francisco Fonseca", "Male"), ("gm", "Barbara Garcia", "Female")],
+                              [("ParentChild", "f", "c"), ("ParentChild", "m", "c"),
+                               ("ParentChild", "gf", "m"), ("ParentChild", "gm", "m")],
+                              collection="España, bautismos, 1502-1940")
+    c.source("B", "S1", "Barbara Garcia", "https://familysearch.org/ark:/61903/1:1:R")
+    return run(c, "B")
+
+
+def test_grandmother_namesake_a_century_later_is_wrong_record():
+    assert "source-wrong-time" in codes(_grandmother_case(1766), "B")
+
+
+def test_grandmother_at_a_plausible_grandchilds_baptism_is_kept():
+    assert "source-wrong-time" not in codes(_grandmother_case(1712), "B")

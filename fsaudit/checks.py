@@ -737,6 +737,12 @@ def _outside_lifetime(person: Person, pr, role: str) -> str:
             return ""    # their own baptism, the main person left unnamed in the index
         if hi < 10:
             return f"{ev.type} {when}, before they were 10 (born {b})"
+    if role == "grandparent" and ev.type in BIRTH_TYPES and b:
+        # a grandchild born 100+ years after the grandparent: a namesake (Spanish 'Barbara
+        # Garcia', grandmother in 1761-1783, for a Barbara Garcia of Faial born 1650)
+        lo, _ = span(b, when)
+        if lo > 100:
+            return f"{ev.type} of a grandchild {when}, {lo:.0f} years after their birth ({b})"
     if role == "spouse" and ev.type == "Marriage" and b:
         _, hi = span(b, when)
         if hi < 10:
@@ -744,7 +750,8 @@ def _outside_lifetime(person: Person, pr, role: str) -> str:
     if d and d.qualifier != "after":
         lo, _ = span(d, when)
         limit = 2 if (role == "parent" and ev.type in BIRTH_TYPES) else \
-            0.1 if (role == "spouse" and ev.type == "Marriage") else 90
+            0.1 if (role == "spouse" and ev.type == "Marriage") else \
+            55 if (role == "grandparent" and ev.type in BIRTH_TYPES) else 90
         if lo > limit:
             return f"{ev.type} {when}, {lo:.0f} years after their death ({d})"
     return ""
