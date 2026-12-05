@@ -572,5 +572,5 @@ def test_mother_born_after_her_child_is_an_error_even_with_baptism_dates():
 
 
 def test_mother_estimated_a_few_years_off_stays_a_warning():
-    sev = _mother_case(("about 1640", "A+1640"), ("1648", "+1648"))
+    sev = _mother_case(("about 1640", "A+1640"), ("1645", "+1645"))
     assert sev.get("parent-too-young") == "warning"
