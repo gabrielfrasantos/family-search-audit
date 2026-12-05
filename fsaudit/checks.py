@@ -284,6 +284,20 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                               if f.type in BIRTH_TYPES and f.date), None)
             if pm.ok and rec_birth and abs(years_between(person.birth, rec_birth)) <= 3:
                 best, best_id = pm, pr.principal_id
+        # Namesake son: the main person has this person's name, but the record names this
+        # person as the main person's parent and the tree has a child of that name (a son's
+        # death naming "Domingos Rodrigues" as father). The person is the parent here.
+        if best and best.ok and best_id == pr.principal_id and child_ids:
+            for par_id in pr.parents_of.get(pr.principal_id, []):
+                pm = nm.best_match(pr.names.get(par_id, ""), person.names)
+                if not pm.ok:
+                    pm = nm.compare_given(pr.names.get(par_id, ""), person.name)
+                kid = any(nm.best_match(pr.principal_name, fam.people[c].names).ok
+                          for c in child_ids if c in fam.people)
+                if pm.ok and kid:
+                    ev.notes.append(f"main person '{pr.principal_name}' is this person's namesake child")
+                    best, best_id = pm, par_id
+                    break
         # Lifetime check. A record can only be about this person if its date fits their
         # life. A main person decades away is a namesake (a son named after his father, or
         # simply someone else with the same name); then the person may still be one of the
@@ -551,6 +565,9 @@ def _outside_lifetime(person: Person, pr, role: str) -> str:
     """Why the record cannot be about this person in this role, or '' if it can."""
     b, d = person.birth, person.death
     facts = [f for f in pr.principal_facts if f.date]
+    years = [f.date.year for f in facts]
+    if years and max(years) - min(years) > 110:
+        return ""        # the index contradicts itself (birth 1720, marriage 1918): no verdict
     ev = next((f for f in facts if f.type in BIRTH_TYPES + DEATH_TYPES + ("Marriage",)), None) \
         or (facts[0] if facts else None)
     if ev is None:
