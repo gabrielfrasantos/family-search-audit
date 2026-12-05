@@ -387,3 +387,9 @@ def test_unrelated_record_with_a_different_day_is_still_flagged():
                               collection="Brasil, Rio de Janeiro, Registros da Igreja Católica, 1616-1980")
     c.source("J", "S1", "Luisa", "https://familysearch.org/ark:/61903/1:1:B")
     assert "source-other-person" in codes(run(c, "J"), "J")
+
+
+# ------------------------------------------------------------- generation 12 review
+def test_superscript_ending_after_a_dot_is_an_abbreviation():
+    """Lisbon index 'Ant.O Vieira' for Antônio Vieira Dourado."""
+    assert nm.compare("Ant.O Vieira", "Antônio Vieira Dourado").level in ("exact", "variant")
