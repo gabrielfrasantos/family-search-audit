@@ -428,3 +428,24 @@ def test_burial_indexed_by_surname_only_is_a_check_not_another_person():
     c.source("C", "S1", "Correa", "https://familysearch.org/ark:/61903/1:1:R")
     r = run(c, "C")
     assert "source-other-person" not in codes(r, "C")
+
+
+# ------------------------------------------------------------- generation 14 review
+def _domingos(note):
+    c = FakeClient()
+    c.add(gx_person("D", "Domingos Francisco do Vale", "Male",
+                    [gx_fact("Birth", "about 1565", "A+1565"), gx_fact("Death", "22 de junho de 1647", "+1647-06-22")]))
+    c.add(gx_person("M", "Maria Antônia", "Female", []))
+    c.marry("D", "M")
+    c.source("D", "S1", "Itaipu. Batismo de Manuel, filho de Antonio Francisco dos Santos e Theodora Maria",
+             "https://www.familysearch.org/photos/artifacts/165728698", note=note)
+    return codes(run(c, "D"), "D")
+
+
+def test_researcher_note_naming_another_wife_is_flagged():
+    assert "source-other-couple" in _domingos(
+        "Neto paterno de Domingos Francisco e Maria Ferreira. Neto materno de Antonio Pereira Cordovil")
+
+
+def test_researcher_note_naming_the_tree_wife_is_fine():
+    assert "source-other-couple" not in _domingos("Filho de Domingos Francisco e de sua mulher Maria Antonia")

@@ -253,6 +253,13 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
         pr = s.persona
         if pr is None:
             ev.role = "-"
+            sp_names = [n for x in spouse_ids if x in fam.people for n in fam.people[x].names]
+            other = _other_couple(person, f"{s.title} {s.notes}", sp_names)
+            if other:
+                issues.append(Issue("warning", "source-other-couple", person.id,
+                                    f"Source '{s.title[:70]}' names '{other[0]}' with '{other[1]}', "
+                                    "who is not their spouse in the tree: probably a namesake "
+                                    "couple. Check it and detach if so.", penalty=1))
             # a researcher's own title ("Casamento civil de José Garcia Duarte e Thereza…",
             # "Óbito de Maria de Carvalho…") says what the document is and whom it names
             title = s.title or ""
@@ -516,6 +523,31 @@ def _tree_relatives(fam: Family, pid: str) -> list[str]:
     elif pid in fam.spouses:
         out.append(fam.focus.id)
     return [x for x in dict.fromkeys(out) if x in fam.people and x != pid]
+
+
+_NAME = r"[A-ZÀ-Ý][a-zà-ÿ]+(?:\s+(?:d[aeo]s?\s+)?[A-ZÀ-Ý][a-zà-ÿ]+)*"
+_COUPLE = re.compile(rf"({_NAME})\s+e\s+(?:de\s+)?(?:sua\s+(?:mulher|molher|esposa)\s+)?({_NAME})")
+
+
+def _other_couple(person: Person, text: str, spouse_names: list[str]) -> tuple[str, str] | None:
+    """('Domingos Francisco', 'Maria Ferreira') when a researcher's title or note on the
+    person's source pairs them with someone who is not their tree spouse: Itaipu baptisms
+    'neto de Domingos Francisco e Maria Ferreira' attached to a Domingos Francisco whose
+    wife was Maria Antônia. Needs a spouse in the tree and two-word names on both sides."""
+    if not spouse_names or not text:
+        return None
+    for m in _COUPLE.finditer(text):
+        a, b = m.group(1), m.group(2)
+        for me, other in ((a, b), (b, a)):
+            if len(me.split()) < 2 or len(other.split()) < 2:
+                continue
+            if nm.best_match(me, person.names).level in ("exact", "variant") and \
+                    not nm.best_match(other, spouse_names).ok:
+                # the other must not be the person themselves or a parent/child pair
+                if nm.best_match(other, person.names).ok:
+                    continue
+                return me, other
+    return None
 
 
 _EVENT_KINDS = (BIRTH_TYPES, DEATH_TYPES, ("Marriage",))
