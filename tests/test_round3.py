@@ -574,3 +574,19 @@ def test_mother_born_after_her_child_is_an_error_even_with_baptism_dates():
 def test_mother_estimated_a_few_years_off_stays_a_warning():
     sev = _mother_case(("about 1640", "A+1640"), ("1645", "+1645"))
     assert sev.get("parent-too-young") == "warning"
+
+
+# ------------------------------------------------------------- generations 15-25
+def test_surname_written_as_initial():
+    """Paranhos index 'Sabasthiam F' / 'Maria F' for Sebastiam Fernandes / Maria Fernandez."""
+    assert nm.compare("Sabasthiam F", "Sebastiam Fernandes").ok
+    assert nm.compare("Maria F", "Maria Fernandez").ok
+    assert not nm.compare("Maria F", "Maria Gomes").ok
+
+
+def test_other_couple_check_skips_same_sex_pairs():
+    from fsaudit.checks import _other_couple
+    from fsaudit.model import Person
+    p = Person(id="S", name="Salvador Pires", gender="Male", names=["Salvador Pires"])
+    assert _other_couple(p, "Genealogia: Salvador Pires e Manoel Pires", ["Mécia Rodrigues"]) is None
+    assert _other_couple(p, "filho de Salvador Pires e Catarina Dias", ["Mécia Rodrigues"])

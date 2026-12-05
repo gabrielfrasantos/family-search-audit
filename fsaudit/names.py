@@ -258,6 +258,15 @@ class NameMatch:
         return self.level in ("exact", "variant", "single", "weak")
 
 
+def _initial_sim(a: list[str], b: list[str]) -> float:
+    """A surname written as its initial ('Sabasthiam F' for Sebastiam Fernandes): 0.9 when
+    the letter starts the other surname, else 0 (fall back to the normal comparison)."""
+    for x, y in ((a, b), (b, a)):
+        if len(x) == 1 and len(x[0]) == 1 and any(t.startswith(x[0]) for t in y):
+            return 0.9
+    return 0.0
+
+
 def compare(a: str, b: str) -> NameMatch:
     """Compare two personal names, tolerant to abbreviations and spelling."""
     pa, pb = parse(a), parse(b)
@@ -285,7 +294,8 @@ def compare(a: str, b: str) -> NameMatch:
     total = weight = 0.0
     for tok in short:
         w = 0.35 if any(x in DEVOTIONAL for x in tok) else 1.0
-        total += w * max((_alt_sim(tok, other) for other in long_), default=0.0)
+        total += w * max((_initial_sim(tok, other) or _alt_sim(tok, other) for other in long_),
+                         default=0.0)
         weight += w
     rest = total / weight if weight else 0.5
     missing = len(long_) - len(short)

@@ -596,6 +596,30 @@ _NAME = r"[A-ZÀ-Ý][a-zà-ÿ]+(?:\s+(?:d[aeo]s?\s+)?[A-ZÀ-Ý][a-zà-ÿ]+)*"
 _COUPLE = re.compile(rf"({_NAME})\s+e\s+(?:de\s+)?(?:sua\s+(?:mulher|molher|esposa)\s+)?({_NAME})")
 
 
+_FEMALE_NOT_A = {"ines", "ignes", "ignez", "inez", "beatriz", "brites", "isabel", "izabel", "ysabel",
+                 "elisabeth", "guiomar", "leonor", "raquel", "ester", "lourdes", "carmen",
+                 "mercedes", "dolores", "pilar", "consuelo", "luz", "flor", "ruth", "abigail"}
+_MALE_A = {"garcia", "luca", "jona", "nicola", "andrea", "bonaventura"}
+
+
+def _given_sex(name: str) -> str:
+    """'F' or 'M' from the first given name (Iberian usage), '' when unsure."""
+    import unicodedata
+    w = (name or "").split()
+    if not w:
+        return ""
+    g = unicodedata.normalize("NFD", w[0]).encode("ascii", "ignore").decode().lower().strip(".")
+    if g in _FEMALE_NOT_A:
+        return "F"
+    if g in _MALE_A:
+        return "M"
+    if g.endswith("a"):
+        return "F"
+    if len(g) > 2:
+        return "M"
+    return ""
+
+
 def _other_couple(person: Person, text: str, spouse_names: list[str]) -> tuple[str, str] | None:
     """('Domingos Francisco', 'Maria Ferreira') when a researcher's title or note on the
     person's source pairs them with someone who is not their tree spouse: Itaipu baptisms
@@ -603,11 +627,14 @@ def _other_couple(person: Person, text: str, spouse_names: list[str]) -> tuple[s
     wife was Maria Antônia. Needs a spouse in the tree and two-word names on both sides."""
     if not spouse_names or not text:
         return None
+    my_sex = (person.gender or "")[:1].upper()
     for m in _COUPLE.finditer(text):
         a, b = m.group(1), m.group(2)
         for me, other in ((a, b), (b, a)):
             if len(me.split()) < 2 or len(other.split()) < 2:
                 continue
+            if my_sex in ("M", "F") and _given_sex(other) == my_sex:
+                continue    # 'Salvador Pires e Manoel Pires': father and son, not a couple
             if nm.best_match(me, person.names).level in ("exact", "variant") and \
                     not nm.best_match(other, spouse_names).ok:
                 # the other must not be the person themselves or a parent/child pair
