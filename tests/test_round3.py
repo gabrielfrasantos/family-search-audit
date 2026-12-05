@@ -149,3 +149,34 @@ def test_line_confidence_multiplies_links():
     ch, _ = compute_chains(tr)
     assert ch["P2"] == 0.95 and ch["P3"] == 0.95
     assert round(ch["P4"], 3) == round(0.95 * 0.6, 3)      # through P2 (link 1)
+
+
+# ------------------------------------------------------------- tree fixes, 5 Dec 2026
+def test_index_with_impossible_internal_dates_is_not_judged():
+    """Quintano: grandchild's civil birth indexed with 'Birth 1720' and 'Marriage 1918'."""
+    r = run(_person_with_record(1856, "Antonio dos Santos Quintano",
+                                gx_fact("Birth", "1720", "+1720"), ["Manuel da Silva", "Ana Ramos"]), "A")
+    c = _person_with_record(1856, "Antonio dos Santos Quintano", gx_fact("Birth", "1720", "+1720"))
+    c.personas["R"]["persons"][0]["facts"].append(gx_fact("Marriage", "26 de novembro de 1918", "+1918-11-26"))
+    r = run(c, "A")
+    assert "source-wrong-time" not in codes(r, "A")
+
+
+def test_sons_death_naming_the_father_is_parent_evidence():
+    """Domingos Rodrigues Carneiro (d. after 1743) with his son's 1786 death record,
+    which names him as father."""
+    c = FakeClient()
+    c.add(gx_person("F", "Domingos Rodrigues Carneiro", "Male",
+                    [gx_fact("Birth", "antes de 1700", "/+1700"),
+                     gx_fact("Death", "depois de setembro de 1743", "+1743-09/")]))
+    c.add(gx_person("S", "Domingos Rodrigues Carneiro", "Male", [gx_fact("Death", "2 Mar 1786", "+1786-03-02")]))
+    c.child_of("S", "F")
+    c.personas["OB"] = persona(("p", "Domingos Rodrigues Carneiro", "Male",
+                                [gx_fact("Death", "2 Mar 1786", "+1786-03-02")]),
+                               [("f", "Domingos Rodrigues", "Male"), ("m", "Maria João", "Female")],
+                               [("ParentChild", "f", "p"), ("ParentChild", "m", "p")])
+    c.source("F", "S1", "Óbito 1786", "https://familysearch.org/ark:/61903/1:1:OB")
+    r = run(c, "F")
+    ev = r.evals["F"][0]
+    assert ev.role == "parent" and ev.supports_child == "S"
+    assert "date-far-from-bound" not in codes(r, "F")
