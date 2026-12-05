@@ -250,3 +250,44 @@ def test_birth_year_from_age_at_death_is_tolerated():
                                 [gx_fact("Birth", "1874", "+1874"), gx_fact("Death", "23 June 1941", "+1941-06-23")]))
     c.source("C", "S1", "Registro", "https://familysearch.org/ark:/61903/1:1:OB")
     assert "date-conflict" not in codes(run(c, "C"), "C")
+
+
+# ------------------------------------------------------------- generation 6 review
+def test_misread_year_outside_collection_years_is_ignored():
+    """A daughter's civil birth (collection 1925-2023) indexed as '1 de janeiro de 1721'."""
+    c = FakeClient()
+    c.add(gx_person("G", "Gabriel de Souza Nogueira", "Male", [gx_fact("Birth", "about 1843", "A+1843")]))
+    c.add(gx_person("E", "Etelvina Garcia Dos Santos", "Female", []))
+    c.child_of("E", "G")
+    c.personas["R"] = persona(("e", "Etelvina Garcia Dos Santos", "Female",
+                               [gx_fact("Birth", "1 de janeiro de 1721", "+1721-01-01")]),
+                              [("g", "Gabriel de Souza Nogueira", "Male")], [("ParentChild", "g", "e")],
+                              collection="Brasil, São Paulo, Registro Civil, 1925-2023")
+    c.source("G", "S1", "Registro", "https://familysearch.org/ark:/61903/1:1:R")
+    assert "source-wrong-time" not in codes(run(c, "G"), "G")
+
+
+def test_namesake_grandchild():
+    c = FakeClient()
+    c.add(gx_person("A", "Antonio dos Santos Quintano", "Male", [gx_fact("Birth", "about 1856", "A+1856")]))
+    c.add(gx_person("J", "Joaquim da Silva Quintana", "Male", []))
+    c.add(gx_person("F", "Manuel da Silva", "Male", []))
+    c.child_of("J", "A")
+    c.child_of("A", "F")
+    c.personas["R"] = persona(("c", "Antonio Quintan", "Male", [gx_fact("Birth", "1920", "+1920")]),
+                              [("f", "Joaquim Da Silva Quintana", "Male"), ("m", "Adelia Varelli", "Female")],
+                              [("ParentChild", "f", "c"), ("ParentChild", "m", "c")])
+    c.source("A", "S1", "Nascimento de Antonio, neto", "https://familysearch.org/ark:/61903/1:1:R")
+    r = run(c, "A")
+    assert "parents-conflict" not in codes(r, "A") and "source-wrong-time" not in codes(r, "A")
+    assert r.evals["A"][0].role == "grandparent"
+
+
+def test_siblings_with_different_second_names_are_not_duplicates():
+    c = FakeClient()
+    c.add(gx_person("P", "Francisco Antonio de Macedo", "Male", []))
+    c.add(gx_person("A", "Anna Gertrudes Carneiro", "Female", [gx_fact("Birth", "1836", "+1836")]))
+    c.add(gx_person("B", "Anna Candida de Jesus", "Female", [gx_fact("Birth", "1838", "+1838")]))
+    c.child_of("A", "P")
+    c.child_of("B", "P")
+    assert "possible-duplicate" not in codes(run(c, "A"), "A")

@@ -201,8 +201,7 @@ def check_family(fam: Family) -> list[Issue]:
         ppl = [P[x] for x in group if x in P]
         for i, a in enumerate(ppl):
             for b in ppl[i + 1:]:
-                same_given = nm.compare_given(a.name, b.name).ok and \
-                    nm.parse(a.name).given == nm.parse(b.name).given
+                same_given = nm.compare(a.name, b.name).level in ("exact", "variant")
                 if a.birth and b.birth:
                     gap = abs(years_between(a.birth, b.birth))
                     if same_given and gap <= 2:
@@ -323,6 +322,17 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                     ev.notes.append(f"main person '{pr.principal_name}' is this person's namesake child")
                     best, best_id = pm, par_id
                     break
+        # Namesake grandchild: a parent of the main person is one of this person's children
+        # in the tree (Antonio dos Santos Quintano and his grandson Antonio, son of Joaquim).
+        if best and best.ok and best_id == pr.principal_id and child_ids:
+            rec_par = pr.parents_names(pr.principal_id)
+            kids = [n for c in child_ids if c in fam.people for n in fam.people[c].names]
+            if any(n.strip() and nm.best_match(n, kids).ok for n in rec_par):
+                ev.notes.append(f"main person '{pr.principal_name}' is this person's namesake grandchild")
+                best = nm.NameMatch(best.score, "mismatch", "namesake grandchild")
+                ev.match, ev.matched_name, ev.role = best, pr.principal_name, "grandparent"
+                evals.append(ev)
+                continue
         # Lifetime check. A record can only be about this person if its date fits their
         # life. A main person decades away is a namesake (a son named after his father, or
         # simply someone else with the same name); then the person may still be one of the
@@ -599,6 +609,10 @@ def _outside_lifetime(person: Person, pr, role: str) -> str:
     """Why the record cannot be about this person in this role, or '' if it can."""
     b, d = person.birth, person.death
     facts = [f for f in pr.principal_facts if f.date]
+    m = _RANGE.search(pr.collection or "")
+    if m:   # "Registro Civil, 1925-2023" cannot hold an event of 1721: a misread year
+        first, last = int(m.group(1)), int(m.group(2))
+        facts = [f for f in facts if first - 5 <= f.date.year <= last + 5]
     years = [f.date.year for f in facts]
     if years and max(years) - min(years) > 110:
         return ""        # the index contradicts itself (birth 1720, marriage 1918): no verdict
@@ -643,7 +657,9 @@ def _outside_lifetime(person: Person, pr, role: str) -> str:
     ev = own[0]
     when = ev.date
     if role == "parent" and ev.type in BIRTH_TYPES and b:
-        _, hi = span(b, when)
+        lo, hi = span(b, when)
+        if -1.5 <= lo and hi <= 1.5 and not nm.has_given_name(pr.principal_name):
+            return ""    # their own baptism, the main person left unnamed in the index
         if hi < 10:
             return f"{ev.type} {when}, before they were 10 (born {b})"
     if role == "spouse" and ev.type == "Marriage" and b:
