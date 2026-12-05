@@ -350,3 +350,10 @@ def test_garbled_index_with_researcher_title_is_not_another_person():
              "https://familysearch.org/ark:/61903/1:1:B")
     r = run(c, "J")
     assert "source-other-person" not in codes(r, "J") and "index-garbled-titled" in codes(r, "J")
+
+
+# ------------------------------------------------------------- generation 10 review
+def test_culturacores_register_is_primary():
+    s = _src("Registro de casamento de Pascoal Rodrigues e Maria da Paixão",
+             about="https://culturacores.azores.gov.pt/biblioteca_digital/HRT-ANGUSTIAS-C-1716-1784_item1/index.html")
+    assert classify_source(s) == "image"

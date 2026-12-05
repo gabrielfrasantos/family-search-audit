@@ -205,6 +205,12 @@ RECORD_WORDS = ("church", "igreja", "catholic", "católica", "catolica", "catól
                 "newspaper", "jornal", "obituar")
 
 
+# Archives whose online viewers show the original registers.
+ARCHIVE_HOSTS = ("culturacores.azores.gov.pt", "digitarq.", "tombo.pt", "pesquisa.auc.uc.pt",
+                 "arquivos.pt", "adb.uminho.pt", "archeevo", "pares.mcu.es", "arquivonacional.gov.br",
+                 "siaapm.cultura.mg.gov.br", "arquivoestado.sp.gov.br")
+
+
 def classify_source(s: SourceRef) -> str:
     """record = indexed archive entry · image = archive image without index ·
     tree = compilation/derived · record-citation = citation of a record without a link ·
@@ -214,6 +220,8 @@ def classify_source(s: SourceRef) -> str:
         return "tree"
     if s.persona is not None:
         return "record" if any(w in text for w in RECORD_WORDS) or not s.persona.collection else "tree"
+    if any(h in (s.about or "") for h in ARCHIVE_HOSTS) and any(w in text for w in RECORD_WORDS):
+        return "image"      # a register read on an archive's own viewer (Culturaçores, Digitarq…)
     if s.image_ark:
         # a film image can be a parish book or a printed book: trust it only when the title
         # says it is a register (or says nothing)
