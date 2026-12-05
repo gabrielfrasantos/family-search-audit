@@ -53,6 +53,7 @@ class FakeClient:
         self.parent_rels: list[tuple[str, list[str]]] = []      # (child, [parents])
         self.couples: list[tuple[str, str, dict | None]] = []   # (a, b, marriage fact)
         self.sources_: dict[str, list[tuple[str, str, str, list[str]]]] = {}  # pid -> [(id,title,about,tags)]
+        self.notes_: dict[str, str] = {}
         self.personas: dict[str, dict] = {}
         self.texts: dict[str, str] = {}
         self.blobs: dict[str, bytes] = {}
@@ -71,8 +72,10 @@ class FakeClient:
     def marry(self, a: str, b: str, marriage: dict | None = None):
         self.couples.append((a, b, marriage))
 
-    def source(self, pid: str, sid: str, title: str, about: str = "", tags=()):
+    def source(self, pid: str, sid: str, title: str, about: str = "", tags=(), note: str = ""):
         self.sources_.setdefault(pid, []).append((sid, title, about, list(tags)))
+        if note:
+            self.notes_[sid] = note
 
     # API surface used by fsaudit
     def person(self, pid):
@@ -113,7 +116,8 @@ class FakeClient:
         return {"persons": [{"id": pid, "sources": [
             {"descriptionId": sid, "tags": [{"resource": f"http://gedcomx.org/{t}"} for t in tags]}
             for sid, _, _, tags in lst]}],
-            "sourceDescriptions": [{"id": sid, "titles": [{"value": title}], "about": about}
+            "sourceDescriptions": [{"id": sid, "titles": [{"value": title}], "about": about,
+                                    "notes": [{"text": self.notes_[sid]}] if sid in self.notes_ else []}
                                    for sid, title, about, _ in lst]}
 
     def preferred_parents_rel(self, pid):

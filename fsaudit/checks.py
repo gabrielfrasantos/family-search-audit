@@ -201,15 +201,15 @@ def check_family(fam: Family) -> list[Issue]:
         ppl = [P[x] for x in group if x in P]
         for i, a in enumerate(ppl):
             for b in ppl[i + 1:]:
-                same_given = nm.compare_given(a.name, b.name).ok and \
-                    nm.parse(a.name).given == nm.parse(b.name).given
+                same_given = nm.compare(a.name, b.name).level in ("exact", "variant")
                 if a.birth and b.birth:
                     gap = abs(years_between(a.birth, b.birth))
                     if same_given and gap <= 2:
                         issues.append(Issue("warning", "possible-duplicate", a.id,
                                             f"{a.label} and {b.label} share a name and were born "
                                             f"{gap:.1f} years apart: possible duplicate.", b.id, penalty=1))
-                    elif 2 / 365 < gap < 0.70 and a.birth.exact and b.birth.exact:
+                    elif 2 / 365 < gap < 0.70 and a.birth.exact and b.birth.exact \
+                            and a.birth.day and b.birth.day:
                         issues.append(Issue("warning", "births-too-close", a.id,
                                             f"Born only {gap * 12:.0f} months from sibling {b.name}.",
                                             b.id, penalty=0.5))
@@ -253,6 +253,25 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
         pr = s.persona
         if pr is None:
             ev.role = "-"
+            sp_names = [n for x in spouse_ids if x in fam.people for n in fam.people[x].names]
+            other = _other_couple(person, f"{s.title} {s.notes}", sp_names)
+            if other:
+                issues.append(Issue("warning", "source-other-couple", person.id,
+                                    f"Source '{s.title[:70]}' names '{other[0]}' with '{other[1]}', "
+                                    "who is not their spouse in the tree: probably a namesake "
+                                    "couple. Check it and detach if so.", penalty=1))
+            # a researcher's own title ("Casamento civil de José Garcia Duarte e Thereza…",
+            # "Óbito de Maria de Carvalho…") says what the document is and whom it names
+            title = s.title or ""
+            if any(nm.ocr_tokens_contain(n, title.split())[0] for n in person.names):
+                low = nm.strip_accents(title).lower()
+                for words, ev_type in ((("batismo", "baptism", "nascimento", "birth", "christening",
+                                         "bautismo", "taufe", "doop"), "Birth"),
+                                       (("casamento", "marriage", "matrimonio", "trouw", "heirat"), "Marriage"),
+                                       (("obito", "death", "sepult", "burial", "falecimento",
+                                         "defuncion", "overlijden"), "Death")):
+                    if any(w in low for w in words):
+                        ev.covers.add(ev_type)
             evals.append(ev)
             continue
         ev.event = pr.event_type
@@ -271,6 +290,9 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                 g = nm.compare_given(rec_name, person.name)
                 if g.ok:
                     m = nm.NameMatch(min(g.score, 0.7), "single", "given name only (medieval)")
+            if m.ok:
+                m = nm.NameMatch(min(1.0, m.score + 0.05 * _context_hits(fam, person, pr, lid)),
+                                 m.level, m.note)
             if best is None or m.score > best.score:
                 best, best_id = m, lid
         # A son named after his father (or a daughter after her mother) matches the parent's
@@ -284,6 +306,19 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                               if f.type in BIRTH_TYPES and f.date), None)
             if pm.ok and rec_birth and abs(years_between(person.birth, rec_birth)) <= 3:
                 best, best_id = pm, pr.principal_id
+        # Married women appear under their maiden name (and men sometimes under another
+        # surname): accept a given-name match when that person's partner in the record is
+        # this person's spouse in the tree.
+        if (not best or not best.ok) and spouse_ids:
+            tree_sp = _tree_names(fam, spouse_ids)
+            for lid, rec_name in pr.names.items():
+                if not nm.compare_given(rec_name, person.name).ok:
+                    continue
+                partners = [b2 if a2 == lid else a2 for a2, b2 in pr.couples if lid in (a2, b2)]
+                partners += [p2 for ps in pr.parents_of.values() if lid in ps for p2 in ps if p2 != lid]
+                if any(nm.best_match(pr.names.get(x, ""), tree_sp).ok for x in partners):
+                    best, best_id = nm.NameMatch(0.8, "weak", "given name + spouse match"), lid
+                    break
         # Namesake son: the main person has this person's name, but the record names this
         # person as the main person's parent and the tree has a child of that name (a son's
         # death naming "Domingos Rodrigues" as father). The person is the parent here.
@@ -298,6 +333,17 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                     ev.notes.append(f"main person '{pr.principal_name}' is this person's namesake child")
                     best, best_id = pm, par_id
                     break
+        # Namesake grandchild: a parent of the main person is one of this person's children
+        # in the tree (Antonio dos Santos Quintano and his grandson Antonio, son of Joaquim).
+        if best and best.ok and best_id == pr.principal_id and child_ids:
+            rec_par = pr.parents_names(pr.principal_id)
+            kids = [n for c in child_ids if c in fam.people for n in fam.people[c].names]
+            if any(n.strip() and nm.best_match(n, kids).ok for n in rec_par):
+                ev.notes.append(f"main person '{pr.principal_name}' is this person's namesake grandchild")
+                best = nm.NameMatch(best.score, "mismatch", "namesake grandchild")
+                ev.match, ev.matched_name, ev.role = best, pr.principal_name, "grandparent"
+                evals.append(ev)
+                continue
         # Lifetime check. A record can only be about this person if its date fits their
         # life. A main person decades away is a namesake (a son named after his father, or
         # simply someone else with the same name); then the person may still be one of the
@@ -325,6 +371,11 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                     best, best_id, wrong_time = alt, alt_id, ""
         elif best and best.ok:
             wrong_time = _outside_lifetime(person, pr, pr.role_of(best_id))
+        if wrong_time and any(str(d.year) in (s.title or "") for d in (person.birth, person.death) if d):
+            # the researcher's title carries the person's own year ("Óbito de Manoel Francisco,
+            # 13 jun 1979"): the index date is a misreading, not another person
+            ev.notes.append(f"index date disagrees with the source title ({wrong_time})")
+            wrong_time = ""
         if wrong_time:
             ev.match = nm.NameMatch(best.score, "mismatch", "name fits, dates do not")
             ev.matched_name, ev.role = pr.names.get(best_id, ""), "?"
@@ -338,6 +389,16 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
         ev.match, ev.matched_name = best, pr.names.get(best_id, "")
         ev.role = pr.role_of(best_id) if best and best.ok else "?"
         if not best or not best.ok:
+            if any(nm.ocr_tokens_contain(n, (s.title or "").split())[0] for n in person.names):
+                # the index is garbled ("Regina"), but the researcher who attached it read the
+                # entry and titled it with this person's name: trust the title, flag lightly
+                ev.role = "-"
+                ev.notes.append("index garbled; the source title names this person")
+                issues.append(Issue("info", "index-garbled-titled", person.id,
+                                    f"Index of '{s.title[:70]}' does not show this person's name, but "
+                                    "the source title does: the index is probably garbled."))
+                evals.append(ev)
+                continue
             issues.append(_not_named_issue(fam, person, pr, ev))
             ev.notes.append("name not found in record")
             evals.append(ev)
@@ -364,6 +425,8 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                 if tf and tf.date and f.date:
                     lo, hi = span(tf.date, f.date)       # record minus tree, at their precision
                     tol = 1.5 if (f.type in BIRTH_TYPES and tf.type != f.type) else 0.0
+                    if f.type == "Birth" and not f.date.month and ev.event in DEATH_TYPES + ("Marriage",):
+                        tol = 2.0     # birth year worked out from an age at death or marriage
                     if tf.date.qualifier in ("before", "after"):
                         # "after 1743" vs a record of 1786: compatible on paper, but a gap of
                         # decades usually means a namesake (a son) or a record attached by mistake
@@ -376,6 +439,8 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                                                 f"the tree's '{tf.date}'. Check that the record is not "
                                                 "about a namesake (e.g. a son).", penalty=1))
                             ev.notes.append(f"date far from tree {f.type}")
+                    elif (lo > tol or hi < -tol) and str(tf.date.year) in (s.title or ""):
+                        ev.notes.append(f"index date {f.date} disagrees with the source title")
                     elif lo > tol or hi < -tol:
                         issues.append(Issue("warning", "date-conflict", person.id,
                                             f"{f.type} in record is {f.date} but tree has "
@@ -460,6 +525,55 @@ def _tree_relatives(fam: Family, pid: str) -> list[str]:
     return [x for x in dict.fromkeys(out) if x in fam.people and x != pid]
 
 
+_NAME = r"[A-ZÀ-Ý][a-zà-ÿ]+(?:\s+(?:d[aeo]s?\s+)?[A-ZÀ-Ý][a-zà-ÿ]+)*"
+_COUPLE = re.compile(rf"({_NAME})\s+e\s+(?:de\s+)?(?:sua\s+(?:mulher|molher|esposa)\s+)?({_NAME})")
+
+
+def _other_couple(person: Person, text: str, spouse_names: list[str]) -> tuple[str, str] | None:
+    """('Domingos Francisco', 'Maria Ferreira') when a researcher's title or note on the
+    person's source pairs them with someone who is not their tree spouse: Itaipu baptisms
+    'neto de Domingos Francisco e Maria Ferreira' attached to a Domingos Francisco whose
+    wife was Maria Antônia. Needs a spouse in the tree and two-word names on both sides."""
+    if not spouse_names or not text:
+        return None
+    for m in _COUPLE.finditer(text):
+        a, b = m.group(1), m.group(2)
+        for me, other in ((a, b), (b, a)):
+            if len(me.split()) < 2 or len(other.split()) < 2:
+                continue
+            if nm.best_match(me, person.names).level in ("exact", "variant") and \
+                    not nm.best_match(other, spouse_names).ok:
+                # the other must not be the person themselves or a parent/child pair
+                if nm.best_match(other, person.names).ok:
+                    continue
+                return me, other
+    return None
+
+
+_EVENT_KINDS = (BIRTH_TYPES, DEATH_TYPES, ("Marriage",))
+
+
+def _same_day_relative(fam: Family, person: Person, pr) -> str:
+    """'the death of Luzia Correia de Souza (3 Apr 1736)' when the record's main event falls on
+    the very day of the same kind of event of a tree relative (or of the person): a burial
+    indexed 'Luisa, wife of José de Alves' on the day the wife Luzia died, husband Joam de
+    Almeida. Only full dates count; a bare year matches too many people."""
+    rel_ids = [person.id] + _tree_relatives(fam, person.id)
+    for f in pr.principal_facts:
+        d = f.date
+        if not (d and d.day and d.month and not d.approx and not d.qualifier):
+            continue
+        kind = next((k for k in _EVENT_KINDS if f.type in k), None)
+        if not kind:
+            continue
+        for rid in rel_ids:
+            for tf in fam.people[rid].facts:
+                td = tf.date
+                if tf.type in kind and td and (td.year, td.month, td.day) == (d.year, d.month, d.day):
+                    return f"the {tf.type.lower()} of {fam.people[rid].name} ({d})"
+    return ""
+
+
 def _not_named_issue(fam: Family, person: Person, pr, ev: SourceEval) -> Issue:
     """The person's name was not found in an attached record. If the record does name their
     tree relatives, it is most likely about them and the index misread or left out their
@@ -471,6 +585,12 @@ def _not_named_issue(fam: Family, person: Person, pr, ev: SourceEval) -> Issue:
                      f"Attached record {what} is noted as a godparent/witness entry. Indexes "
                      "usually leave godparents and witnesses out, so their name cannot be "
                      "checked automatically: read the image.")
+    same_day = _same_day_relative(fam, person, pr)
+    if same_day:
+        return Issue("warning", "source-name-not-indexed", person.id,
+                     f"Attached record {what} has the same full date as {same_day} in the tree: "
+                     "it is most likely their entry with the names misread in the index. Check "
+                     "the image.", penalty=0.5)
     kin = []
     for rid in _tree_relatives(fam, person.id):
         for lid, rec_name in pr.names.items():
@@ -501,7 +621,12 @@ def _not_named_issue(fam: Family, person: Person, pr, ev: SourceEval) -> Issue:
                      f"their relative(s) {', '.join(n for _, n in kin)}: {hint}. Check the "
                      "image; the index may be wrong.", penalty=0.5)
     blank_any = any(not v.strip() for v in pr.names.values())
-    if blank_any or not nm.has_given_name(pr.principal_name):
+    # parents and godparents indexed by surname only ("Ribeiro do Valles", "Sasa"): the
+    # person may well be one of them, so it cannot be judged
+    surname_only = any(not nm.has_given_name(v) or len(nm.parse(v).tokens) == 1 and
+                       nm.parse(v).tokens[0] not in nm.COMMON_GIVEN
+                       for k, v in pr.names.items() if k != pr.principal_id and v.strip())
+    if blank_any or surname_only or not nm.has_given_name(pr.principal_name):
         return Issue("warning", "source-index-incomplete", person.id,
                      f"Attached record {what} cannot be checked: the index has blank or partial "
                      "names. Read the image to confirm it is about this person.", penalty=0.5)
@@ -550,6 +675,32 @@ def missing_fact_sources(person: Person, evals: list[SourceEval]) -> list[Issue]
     return issues
 
 
+def _context_hits(fam: Family, person: Person, pr, lid: str) -> int:
+    """How many of this record person's relatives match the tree person's relatives.
+    Breaks ties between two people of the same name in one entry (a mother and the
+    niece named after her, both 'Floriana Candida de Jesus', in her son's marriage)."""
+    P = fam.people
+    tree_par = [n for x in fam.parents_of.get(person.id, []) if x in P for n in P[x].names]
+    tree_kids = [n for c, ps in fam.children + fam.siblings if person.id in ps and c in P for n in P[c].names]
+    if person.id in fam.parents:
+        tree_kids += fam.focus.names
+    sp_ids = fam.spouses if person.id == fam.focus.id else ([fam.focus.id] if person.id in fam.spouses else [])
+    tree_sp = [n for x in sp_ids if x in P for n in P[x].names]
+    hits = 0
+    for par in pr.parents_of.get(lid, []):
+        if tree_par and nm.best_match(pr.names.get(par, ""), tree_par).ok:
+            hits += 1
+    for child, pars in pr.parents_of.items():
+        if lid in pars and tree_kids and nm.best_match(pr.names.get(child, ""), tree_kids).ok:
+            hits += 1
+    for a2, b2 in pr.couples:
+        if lid in (a2, b2) and tree_sp:
+            other = b2 if a2 == lid else a2
+            if nm.best_match(pr.names.get(other, ""), tree_sp).ok:
+                hits += 1
+    return hits
+
+
 MEDIEVAL_YEAR = 1550
 
 
@@ -565,6 +716,10 @@ def _outside_lifetime(person: Person, pr, role: str) -> str:
     """Why the record cannot be about this person in this role, or '' if it can."""
     b, d = person.birth, person.death
     facts = [f for f in pr.principal_facts if f.date]
+    m = _RANGE.search(pr.collection or "")
+    if m:   # "Registro Civil, 1925-2023" cannot hold an event of 1721: a misread year
+        first, last = int(m.group(1)), int(m.group(2))
+        facts = [f for f in facts if first - 5 <= f.date.year <= last + 5]
     years = [f.date.year for f in facts]
     if years and max(years) - min(years) > 110:
         return ""        # the index contradicts itself (birth 1720, marriage 1918): no verdict
@@ -599,14 +754,36 @@ def _outside_lifetime(person: Person, pr, role: str) -> str:
             if hi < 10 or lo > 90:
                 return f"marriage {when} vs birth {b}"
         return ""
-    # other roles (parent, spouse, grandparent...): the entry must fall within their life
-    if b:
-        _, hi = span(b, when)
+    # other roles (parent, spouse, grandparent...): judge the entry by its own event, not by
+    # the main person's birth year that civil indexes add to marriage and death entries
+    own = [f for f in facts if f.type in ("Christening", "Baptism", "Marriage") + DEATH_TYPES]
+    if pr.event_type in BIRTH_TYPES and not own:
+        own = [f for f in facts if f.type in BIRTH_TYPES]
+    if not own:
+        return ""
+    ev = own[0]
+    when = ev.date
+    if role == "parent" and ev.type in BIRTH_TYPES and b:
+        lo, hi = span(b, when)
+        if -1.5 <= lo and hi <= 1.5 and not nm.has_given_name(pr.principal_name):
+            return ""    # their own baptism, the main person left unnamed in the index
         if hi < 10:
             return f"{ev.type} {when}, before they were 10 (born {b})"
+    if role == "grandparent" and ev.type in BIRTH_TYPES and b:
+        # a grandchild born 100+ years after the grandparent: a namesake (Spanish 'Barbara
+        # Garcia', grandmother in 1761-1783, for a Barbara Garcia of Faial born 1650)
+        lo, _ = span(b, when)
+        if lo > 100:
+            return f"{ev.type} of a grandchild {when}, {lo:.0f} years after their birth ({b})"
+    if role == "spouse" and ev.type == "Marriage" and b:
+        _, hi = span(b, when)
+        if hi < 10:
+            return f"marriage {when}, before they were 10 (born {b})"
     if d and d.qualifier != "after":
         lo, _ = span(d, when)
-        limit = 2 if (role == "parent" and ev.type in BIRTH_TYPES) else 90
+        limit = 2 if (role == "parent" and ev.type in BIRTH_TYPES) else \
+            0.1 if (role == "spouse" and ev.type == "Marriage") else \
+            55 if (role == "grandparent" and ev.type in BIRTH_TYPES) else 90
         if lo > limit:
             return f"{ev.type} {when}, {lo:.0f} years after their death ({d})"
     return ""

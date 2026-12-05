@@ -133,6 +133,15 @@ class Persona:
                 p.parents_of.setdefault(b, []).append(a)
             elif t == "Couple":
                 p.couples.append((a, b))
+                # civil marriage indexes keep the marriage on the couple, not on the people
+                for f in r.get("facts", []) or []:
+                    fact = Fact.from_gx(f)
+                    if fact.type in ("Marriage", "MarriageRegistration") and fact.date:
+                        fact.type = "Marriage"
+                        for who in (a, b):
+                            lst = p.facts.setdefault(who, [])
+                            if not any(x.type == "Marriage" for x in lst):
+                                lst.append(fact)
         return p
 
 
@@ -144,6 +153,7 @@ class SourceRef:
     citation: str = ""
     tags: list[str] = field(default_factory=list)
     persona: Optional[Persona] = None
+    notes: str = ""              # researcher's note text on the source
     kind: str = "other"          # record | image | tree | other
 
     @property
@@ -196,6 +206,12 @@ RECORD_WORDS = ("church", "igreja", "catholic", "católica", "catolica", "catól
                 "newspaper", "jornal", "obituar")
 
 
+# Archives whose online viewers show the original registers.
+ARCHIVE_HOSTS = ("culturacores.azores.gov.pt", "digitarq.", "tombo.pt", "pesquisa.auc.uc.pt",
+                 "arquivos.pt", "adb.uminho.pt", "archeevo", "pares.mcu.es", "arquivonacional.gov.br",
+                 "siaapm.cultura.mg.gov.br", "arquivoestado.sp.gov.br")
+
+
 def classify_source(s: SourceRef) -> str:
     """record = indexed archive entry · image = archive image without index ·
     tree = compilation/derived · record-citation = citation of a record without a link ·
@@ -205,6 +221,8 @@ def classify_source(s: SourceRef) -> str:
         return "tree"
     if s.persona is not None:
         return "record" if any(w in text for w in RECORD_WORDS) or not s.persona.collection else "tree"
+    if any(h in (s.about or "") for h in ARCHIVE_HOSTS) and any(w in text for w in RECORD_WORDS):
+        return "image"      # a register read on an archive's own viewer (Culturaçores, Digitarq…)
     if s.image_ark:
         # a film image can be a parish book or a printed book: trust it only when the title
         # says it is a register (or says nothing)
@@ -518,6 +536,7 @@ def load_sources(client, person: Person, read_personas: bool = True,
             about=d.get("about", "") or "",
             citation=((d.get("citations") or [{}])[0].get("value", "")) or "",
             tags=[short_type(t.get("resource", "")) for t in ref.get("tags", []) or []],
+            notes=" ".join(n.get("text", "") or "" for n in d.get("notes", []) or []),
         )
         if read_personas and s.persona_ark:
             pdata = client.persona(s.persona_ark.split(":", 2)[-1])
