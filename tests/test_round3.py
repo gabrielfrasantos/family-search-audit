@@ -228,3 +228,25 @@ def test_hint_url_comes_from_entry_id():
     from fsaudit.leads import parse_hints
     h = parse_hints({"entries": [{"title": "Brazil, Baptisms", "id": "https://familysearch.org/ark:/61903/1:1:HKWN-SYT2"}]})
     assert h == [("Brazil, Baptisms", "https://familysearch.org/ark:/61903/1:1:HKWN-SYT2")]
+
+
+# ------------------------------------------------------------- generation 5 review
+def test_titled_death_record_with_misread_year_is_kept():
+    c = FakeClient()
+    c.add(gx_person("M", "Manoel Francisco", "Male",
+                    [gx_fact("Birth", "6 December 1885", "+1885-12-06"),
+                     gx_fact("Death", "13 June 1979", "+1979-06-13")]))
+    c.personas["OB"] = persona(("p", "Manoel Francisco", "Male",
+                                [gx_fact("Death", "junho de 1900", "+1900-06"), gx_fact("Birth", "1917", "+1917")]))
+    c.source("M", "S1", "Óbito de Manoel Francisco, Bauru (SP), 13 jun 1979", "https://familysearch.org/ark:/61903/1:1:OB")
+    assert "source-wrong-time" not in codes(run(c, "M"), "M")
+
+
+def test_birth_year_from_age_at_death_is_tolerated():
+    c = FakeClient()
+    c.add(gx_person("C", "Conceição Da Graça", "Female",
+                    [gx_fact("Birth", "4 April 1873", "+1873-04-04"), gx_fact("Death", "23 June 1941", "+1941-06-23")]))
+    c.personas["OB"] = persona(("p", "Conceição Da Graça", "Female",
+                                [gx_fact("Birth", "1874", "+1874"), gx_fact("Death", "23 June 1941", "+1941-06-23")]))
+    c.source("C", "S1", "Registro", "https://familysearch.org/ark:/61903/1:1:OB")
+    assert "date-conflict" not in codes(run(c, "C"), "C")

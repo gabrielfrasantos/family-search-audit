@@ -350,6 +350,11 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                     best, best_id, wrong_time = alt, alt_id, ""
         elif best and best.ok:
             wrong_time = _outside_lifetime(person, pr, pr.role_of(best_id))
+        if wrong_time and any(str(d.year) in (s.title or "") for d in (person.birth, person.death) if d):
+            # the researcher's title carries the person's own year ("Óbito de Manoel Francisco,
+            # 13 jun 1979"): the index date is a misreading, not another person
+            ev.notes.append(f"index date disagrees with the source title ({wrong_time})")
+            wrong_time = ""
         if wrong_time:
             ev.match = nm.NameMatch(best.score, "mismatch", "name fits, dates do not")
             ev.matched_name, ev.role = pr.names.get(best_id, ""), "?"
@@ -389,6 +394,8 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                 if tf and tf.date and f.date:
                     lo, hi = span(tf.date, f.date)       # record minus tree, at their precision
                     tol = 1.5 if (f.type in BIRTH_TYPES and tf.type != f.type) else 0.0
+                    if f.type == "Birth" and not f.date.month and ev.event in DEATH_TYPES + ("Marriage",):
+                        tol = 2.0     # birth year worked out from an age at death or marriage
                     if tf.date.qualifier in ("before", "after"):
                         # "after 1743" vs a record of 1786: compatible on paper, but a gap of
                         # decades usually means a namesake (a son) or a record attached by mistake
