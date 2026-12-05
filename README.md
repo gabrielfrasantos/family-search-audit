@@ -144,12 +144,23 @@ next to that person, so you can mark the right one and run again.
 - **One broken ancestor** (unreadable, deleted, unexpected answer) is reported as failed and the
   run continues; `--resume` retries the failed ones.
 
-Output: `reports/tree_<ID>.html` (and `.md`): average score, completeness per generation
-(ancestors found / possible), each ancestor with Ahnentafel number (father 2n, mother 2n+1;
-several numbers = pedigree collapse; with heavy collapse the first 32 numbers are shown plus the
-number of lines), score and problems, all findings about those ancestors
-listed once, and their research leads. Each ancestor links to their full family audit page in
-`reports/tree_<ID>/`.
+Output, split by generation so that large trees stay readable:
+
+- `reports/tree_<ID>.html` (and `.md`) — the index: average score, the **deepest generation
+  with a documented line**, one row per generation (ancestors, average score, documented
+  lines, problems, medieval or not) linking to its page, and **Fix first**: the problems on
+  lines that are at least 20% reliable, strongest first.
+- `reports/tree_<ID>/gen_NN.html` (and `.md`) — one page per generation: each ancestor with
+  Ahnentafel number (father 2n, mother 2n+1; several numbers = pedigree collapse), score,
+  **line confidence**, problems; then that generation's problems/checks and research leads.
+  Routine "no sources / unsourced fact" checks are counted, not listed.
+- `reports/tree_<ID>/family_<PID>.html` — the full family audit of each ancestor.
+
+**Line confidence** multiplies the parent–child links from you up to the ancestor: a record
+naming the parents counts 95%, parents linked without such a record 60%, only trees or
+compilations 30%. One weak link weakens every generation above it, so a famous medieval
+pedigree reached through an undocumented 17th-century link shows a low line confidence no
+matter how many compilations describe it.
 
 #### Full example: the whole tree, start to finish
 
@@ -236,6 +247,17 @@ for 24 hours, so a rerun the same day is much faster.
 | **Ceiling** | Document 0–1 can never be above Hypothesis (4.9); Document 2 can never be Proven (8.9) |
 
 9–10 Proven · 7–8.9 Probable (strong) · 5–6.9 Probable · 3–4.9 Hypothesis · <3 Weak.
+Only archive series count as primary records (church, civil, notarial, census, court,
+passenger and newspaper records, in Portuguese, Spanish, Italian, French, German, Dutch and
+English). Wikipedia/"Prominent Persons" indexes, peerages, nobiliários, printed genealogies and
+other trees are compilations (Document 1 at most). A record whose date does not fit the
+person's lifetime (a namesake born a century earlier, a 19th-century newspaper notice on a
+14th-century earl) is reported as someone else's record and is not counted.
+
+Names: titles and ranks (Rey, Dom, Comtesse, Capitão, Earl of…), regnal numbers (VIII) and
+quoted nicknames are ignored; before 1550, when surnames were not fixed, a record can match on
+the given name alone.
+
 Dates are compared at their own precision: a birth recorded as "1692" covers the whole year,
 "about 1800" covers 1798–1802, and a rule fires only if it is broken for every reading.
 Family score = weighted mean (focus ×3, parents and spouses ×2, children ×1).
