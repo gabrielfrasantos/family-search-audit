@@ -291,3 +291,37 @@ def test_siblings_with_different_second_names_are_not_duplicates():
     c.child_of("A", "P")
     c.child_of("B", "P")
     assert "possible-duplicate" not in codes(run(c, "A"), "A")
+
+
+# ------------------------------------------------------------- generation 7 review
+def test_two_people_with_the_persons_name_context_decides():
+    """Son José's marriage names his mother Gervasia Candida de Jesus and his bride,
+    a niece also named Gervasia Candida de Jesus (daughter of Thomaz and Gertrudes)."""
+    c = FakeClient()
+    c.add(gx_person("F", "Gervasia Candida de Jesus", "Female", [gx_fact("Birth", "1815", "+1815")]))
+    c.add(gx_person("C", "Candido Eusebio Bandeira", "Male", []))
+    c.add(gx_person("J", "Jose Bandeira", "Male", []))
+    c.add(gx_person("D", "Bento Ferreira Moreira", "Male", []))
+    c.marry("F", "C")
+    c.child_of("J", "C", "F")
+    c.child_of("F", "D")
+    c.personas["M"] = persona(("g", "José Bandeiro", "Male", [gx_fact("Marriage", "1862", "+1862")]),
+                              [("gf", "Candida Eusebio Bandeira", "Male"), ("gm", "Gervazia Candida de Jesus", "Female"),
+                               ("b", "Gervasiia Candida de Jesus", "Female"), ("bf", "Thoma Bandeira", "Male"),
+                               ("bm", "Gertindes Eufrasia de Jesus", "Female")],
+                              [("ParentChild", "gf", "g"), ("ParentChild", "gm", "g"), ("Couple", "g", "b"),
+                               ("ParentChild", "bf", "b"), ("ParentChild", "bm", "b")])
+    c.source("F", "S1", "Casamento de José", "https://familysearch.org/ark:/61903/1:1:M")
+    r = run(c, "F")
+    assert "parents-conflict" not in codes(r, "F")
+    assert r.evals["F"][0].role == "parent"
+
+
+def test_year_only_siblings_are_not_too_close():
+    c = FakeClient()
+    c.add(gx_person("P", "Antonio Mendes Bandeira", "Male", []))
+    c.add(gx_person("T", "Thomas Prates Bandeira", "Male", [gx_fact("Birth", "2 de março de 1812", "+1812-03-02")]))
+    c.add(gx_person("J", "Joseph Rodrigues Bandeira", "Male", [gx_fact("Birth", "1812", "+1812")]))
+    c.child_of("T", "P")
+    c.child_of("J", "P")
+    assert "births-too-close" not in codes(run(c, "T"), "T")
