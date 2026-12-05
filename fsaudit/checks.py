@@ -208,7 +208,8 @@ def check_family(fam: Family) -> list[Issue]:
                         issues.append(Issue("warning", "possible-duplicate", a.id,
                                             f"{a.label} and {b.label} share a name and were born "
                                             f"{gap:.1f} years apart: possible duplicate.", b.id, penalty=1))
-                    elif 2 / 365 < gap < 0.70 and a.birth.exact and b.birth.exact:
+                    elif 2 / 365 < gap < 0.70 and a.birth.exact and b.birth.exact \
+                            and a.birth.day and b.birth.day:
                         issues.append(Issue("warning", "births-too-close", a.id,
                                             f"Born only {gap * 12:.0f} months from sibling {b.name}.",
                                             b.id, penalty=0.5))
@@ -282,6 +283,9 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                 g = nm.compare_given(rec_name, person.name)
                 if g.ok:
                     m = nm.NameMatch(min(g.score, 0.7), "single", "given name only (medieval)")
+            if m.ok:
+                m = nm.NameMatch(min(1.0, m.score + 0.05 * _context_hits(fam, person, pr, lid)),
+                                 m.level, m.note)
             if best is None or m.score > best.score:
                 best, best_id = m, lid
         # A son named after his father (or a daughter after her mother) matches the parent's
@@ -592,6 +596,32 @@ def missing_fact_sources(person: Person, evals: list[SourceEval]) -> list[Issue]
                             f"No source documents the {' or the '.join(missing)}.",
                             penalty=0.5 * len(missing)))
     return issues
+
+
+def _context_hits(fam: Family, person: Person, pr, lid: str) -> int:
+    """How many of this record person's relatives match the tree person's relatives.
+    Breaks ties between two people of the same name in one entry (a mother and the
+    niece named after her, both 'Floriana Candida de Jesus', in her son's marriage)."""
+    P = fam.people
+    tree_par = [n for x in fam.parents_of.get(person.id, []) if x in P for n in P[x].names]
+    tree_kids = [n for c, ps in fam.children + fam.siblings if person.id in ps and c in P for n in P[c].names]
+    if person.id in fam.parents:
+        tree_kids += fam.focus.names
+    sp_ids = fam.spouses if person.id == fam.focus.id else ([fam.focus.id] if person.id in fam.spouses else [])
+    tree_sp = [n for x in sp_ids if x in P for n in P[x].names]
+    hits = 0
+    for par in pr.parents_of.get(lid, []):
+        if tree_par and nm.best_match(pr.names.get(par, ""), tree_par).ok:
+            hits += 1
+    for child, pars in pr.parents_of.items():
+        if lid in pars and tree_kids and nm.best_match(pr.names.get(child, ""), tree_kids).ok:
+            hits += 1
+    for a2, b2 in pr.couples:
+        if lid in (a2, b2) and tree_sp:
+            other = b2 if a2 == lid else a2
+            if nm.best_match(pr.names.get(other, ""), tree_sp).ok:
+                hits += 1
+    return hits
 
 
 MEDIEVAL_YEAR = 1550

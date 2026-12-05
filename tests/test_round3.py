@@ -291,3 +291,37 @@ def test_siblings_with_different_second_names_are_not_duplicates():
     c.child_of("A", "P")
     c.child_of("B", "P")
     assert "possible-duplicate" not in codes(run(c, "A"), "A")
+
+
+# ------------------------------------------------------------- generation 7 review
+def test_two_people_with_the_persons_name_context_decides():
+    """Son José's marriage names his mother Floriana Candida de Jesus and his bride,
+    a niece also named Floriana Candida de Jesus (daughter of Thomaz and Gertrudes)."""
+    c = FakeClient()
+    c.add(gx_person("F", "Floriana Candida de Jesus", "Female", [gx_fact("Birth", "1815", "+1815")]))
+    c.add(gx_person("C", "Candido Alcebíades Carneiro", "Male", []))
+    c.add(gx_person("J", "José Carneiro", "Male", []))
+    c.add(gx_person("D", "Domingos Pereira dos Santos", "Male", []))
+    c.marry("F", "C")
+    c.child_of("J", "C", "F")
+    c.child_of("F", "D")
+    c.personas["M"] = persona(("g", "José Cameiro", "Male", [gx_fact("Marriage", "1862", "+1862")]),
+                              [("gf", "Candida Alcibiades Carneiro", "Male"), ("gm", "Florinna Candida de Jesus", "Female"),
+                               ("b", "Florianna Candida de Jesus", "Female"), ("bf", "Thoma Carneiro", "Male"),
+                               ("bm", "Gertindes Emerencianna de Jesus", "Female")],
+                              [("ParentChild", "gf", "g"), ("ParentChild", "gm", "g"), ("Couple", "g", "b"),
+                               ("ParentChild", "bf", "b"), ("ParentChild", "bm", "b")])
+    c.source("F", "S1", "Casamento de José", "https://familysearch.org/ark:/61903/1:1:M")
+    r = run(c, "F")
+    assert "parents-conflict" not in codes(r, "F")
+    assert r.evals["F"][0].role == "parent"
+
+
+def test_year_only_siblings_are_not_too_close():
+    c = FakeClient()
+    c.add(gx_person("P", "Antonio Rodrigues Carneiro", "Male", []))
+    c.add(gx_person("T", "Thomas Garcia Carneiro", "Male", [gx_fact("Birth", "2 de março de 1812", "+1812-03-02")]))
+    c.add(gx_person("J", "Joseph Rodrigues Carneiro", "Male", [gx_fact("Birth", "1812", "+1812")]))
+    c.child_of("T", "P")
+    c.child_of("J", "P")
+    assert "births-too-close" not in codes(run(c, "T"), "T")
