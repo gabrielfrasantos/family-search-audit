@@ -357,3 +357,33 @@ def test_culturacores_register_is_primary():
     s = _src("Registro de casamento de Pascoal Rodrigues e Maria da Paixão",
              about="https://culturacores.azores.gov.pt/biblioteca_digital/HRT-ANGUSTIAS-C-1716-1784_item1/index.html")
     assert classify_source(s) == "image"
+
+
+# ------------------------------------------------------------- generation 11 review
+def test_record_on_the_day_of_the_wifes_death_is_her_entry_misread():
+    """Burial indexed 'Luisa', wife of 'José de Alves', on 3 Apr 1736: the day the tree's
+    Luzia Correia died; the image names her husband Joam de Almeida."""
+    c = FakeClient()
+    c.add(gx_person("J", "João de Almeida Silva", "Male", [gx_fact("Birth", "1688", "+1688")]))
+    c.add(gx_person("L", "Luzia Correia de Souza", "Female",
+                    [gx_fact("Death", "3 de abril de 1736", "+1736-04-03")]))
+    c.marry("J", "L")
+    c.personas["B"] = persona(("c", "Luisa", "Female", [gx_fact("Burial", "3 Apr 1736", "+1736-04-03")]),
+                              [("h", "José de Alves", "Male")], [("Couple", "c", "h")],
+                              collection="Brasil, Rio de Janeiro, Registros da Igreja Católica, 1616-1980")
+    c.source("J", "S1", "Luisa", "https://familysearch.org/ark:/61903/1:1:B")
+    r = run(c, "J")
+    assert "source-other-person" not in codes(r, "J") and "source-name-not-indexed" in codes(r, "J")
+
+
+def test_unrelated_record_with_a_different_day_is_still_flagged():
+    c = FakeClient()
+    c.add(gx_person("J", "João de Almeida Silva", "Male", [gx_fact("Birth", "1688", "+1688")]))
+    c.add(gx_person("L", "Luzia Correia de Souza", "Female",
+                    [gx_fact("Death", "3 de abril de 1736", "+1736-04-03")]))
+    c.marry("J", "L")
+    c.personas["B"] = persona(("c", "Luisa", "Female", [gx_fact("Burial", "9 Jun 1736", "+1736-06-09")]),
+                              [("h", "José de Alves", "Male")], [("Couple", "c", "h")],
+                              collection="Brasil, Rio de Janeiro, Registros da Igreja Católica, 1616-1980")
+    c.source("J", "S1", "Luisa", "https://familysearch.org/ark:/61903/1:1:B")
+    assert "source-other-person" in codes(run(c, "J"), "J")

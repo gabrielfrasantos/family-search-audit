@@ -518,6 +518,30 @@ def _tree_relatives(fam: Family, pid: str) -> list[str]:
     return [x for x in dict.fromkeys(out) if x in fam.people and x != pid]
 
 
+_EVENT_KINDS = (BIRTH_TYPES, DEATH_TYPES, ("Marriage",))
+
+
+def _same_day_relative(fam: Family, person: Person, pr) -> str:
+    """'the death of Luzia Correia de Souza (3 Apr 1736)' when the record's main event falls on
+    the very day of the same kind of event of a tree relative (or of the person): a burial
+    indexed 'Luisa, wife of José de Alves' on the day the wife Luzia died, husband Joam de
+    Almeida. Only full dates count; a bare year matches too many people."""
+    rel_ids = [person.id] + _tree_relatives(fam, person.id)
+    for f in pr.principal_facts:
+        d = f.date
+        if not (d and d.day and d.month and not d.approx and not d.qualifier):
+            continue
+        kind = next((k for k in _EVENT_KINDS if f.type in k), None)
+        if not kind:
+            continue
+        for rid in rel_ids:
+            for tf in fam.people[rid].facts:
+                td = tf.date
+                if tf.type in kind and td and (td.year, td.month, td.day) == (d.year, d.month, d.day):
+                    return f"the {tf.type.lower()} of {fam.people[rid].name} ({d})"
+    return ""
+
+
 def _not_named_issue(fam: Family, person: Person, pr, ev: SourceEval) -> Issue:
     """The person's name was not found in an attached record. If the record does name their
     tree relatives, it is most likely about them and the index misread or left out their
@@ -529,6 +553,12 @@ def _not_named_issue(fam: Family, person: Person, pr, ev: SourceEval) -> Issue:
                      f"Attached record {what} is noted as a godparent/witness entry. Indexes "
                      "usually leave godparents and witnesses out, so their name cannot be "
                      "checked automatically: read the image.")
+    same_day = _same_day_relative(fam, person, pr)
+    if same_day:
+        return Issue("warning", "source-name-not-indexed", person.id,
+                     f"Attached record {what} has the same full date as {same_day} in the tree: "
+                     "it is most likely their entry with the names misread in the index. Check "
+                     "the image.", penalty=0.5)
     kin = []
     for rid in _tree_relatives(fam, person.id):
         for lid, rec_name in pr.names.items():
