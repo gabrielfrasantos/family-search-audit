@@ -198,9 +198,16 @@ COMMON_GIVEN = {"maria", "ana", "rosa", "rita", "joao", "jose", "luis", "luiz", 
                 "lorenso", "angela", "angelo", "catarina", "catharina", "margarida", "barbara"}
 
 
+# old and modern forms of one given name (compared in canon() form)
+_SAME_GIVEN = [{"brites", "beatris", "britis"}, {"isabel", "elisabet", "elisabete", "isabela"},
+               {"guilherme", "wilem", "wiliam", "gilherme"}]
+
+
 def _given_one(x: str, y: str) -> float:
     if x == y:
         return 1.0
+    if any(x in g and y in g for g in _SAME_GIVEN):
+        return 0.95
     if not x or not y:
         return 0.0
     # Antonio/Antonia, Francisco/Francisca, Joaquim/Joaquina: different people

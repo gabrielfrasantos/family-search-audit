@@ -614,3 +614,9 @@ def test_undated_marriage_naming_the_tree_spouse_is_kept():
                               collection="Germany, Marriages, 1558-1929")
     c.source("U", "S1", "Ulrich von Wuerttenberg", "https://familysearch.org/ark:/61903/1:1:R")
     assert "source-wrong-time" not in codes(run(c, "U"), "U")
+
+
+def test_brites_is_beatriz():
+    """Ribeira Grande 1620: 'filha de Domingos Pires e de Brites da Costa' = Beatriz da Costa."""
+    assert nm.compare("Brites da Costa", "Beatriz Da Costa").ok
+    assert not nm.compare("Brianda da Costa", "Beatriz da Costa").ok
