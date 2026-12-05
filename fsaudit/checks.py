@@ -397,6 +397,12 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                         best, best_id, wrong_time = alt, alt_id, ""
             elif best and best.ok:
                 wrong_time = _outside_lifetime(person, pr, pr.role_of(best_id))
+            if wrong_time.startswith("the collection starts") and best_id and \
+                    _context_hits(fam, person, pr, best_id) > 0:
+                # undated entry, but it names this person's tree spouse/parents/children
+                # (Ulrich von Wuerttenberg x Elisabeth von Bayern in 'Germany, Marriages,
+                # 1558-1929'): the collection reaches back further than its title says
+                wrong_time = ""
             if wrong_time and any(str(d.year) in (s.title or "") for d in (person.birth, person.death) if d):
                 # the researcher's title carries the person's own year ("Óbito de Manoel Francisco,
                 # 13 jun 1979"): the index date is a misreading, not another person
@@ -806,6 +812,13 @@ def _medieval(person: Person) -> bool:
 _RANGE = re.compile(r"\b(1[0-9]{3}|20[0-9]{2})\s*[-–]\s*(1[0-9]{3}|20[0-9]{2})\b")
 
 
+def _fits_life(person: Person, facts) -> bool:
+    b, d = person.birth, person.death
+    lo = (b.year - 1) if b else (d.year - 110 if d else None)
+    hi = (d.year + 1) if d else (b.year + 110 if b else None)
+    return lo is not None and all(lo <= f.date.year <= hi for f in facts)
+
+
 def _outside_lifetime(person: Person, pr, role: str) -> str:
     """Why the record cannot be about this person in this role, or '' if it can."""
     b, d = person.birth, person.death
@@ -813,7 +826,12 @@ def _outside_lifetime(person: Person, pr, role: str) -> str:
     m = _RANGE.search(pr.collection or "")
     if m:   # "Registro Civil, 1925-2023" cannot hold an event of 1721: a misread year
         first, last = int(m.group(1)), int(m.group(2))
-        facts = [f for f in facts if first - 5 <= f.date.year <= last + 5]
+        kept = [f for f in facts if first - 5 <= f.date.year <= last + 5]
+        if facts and not kept and _fits_life(person, facts):
+            # every date predates the collection yet fits this life: a compiled index that
+            # reaches back (Wikipedia 'Prominent Persons, 1500-2022': Philip V, d. 1322)
+            return ""
+        facts = kept
     years = [f.date.year for f in facts]
     if years and max(years) - min(years) > 110:
         return ""        # the index contradicts itself (birth 1720, marriage 1918): no verdict

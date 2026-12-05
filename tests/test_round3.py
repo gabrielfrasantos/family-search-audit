@@ -590,3 +590,27 @@ def test_other_couple_check_skips_same_sex_pairs():
     p = Person(id="S", name="Salvador Pires", gender="Male", names=["Salvador Pires"])
     assert _other_couple(p, "Genealogia: Salvador Pires e Manoel Pires", ["Mécia Rodrigues"]) is None
     assert _other_couple(p, "filho de Salvador Pires e Catarina Dias", ["Mécia Rodrigues"])
+
+
+def test_compiled_index_with_dates_inside_the_life_is_kept():
+    """'United States, Wikipedia, Prominent Persons Index, 1500-2022': Philip V, d. 1322."""
+    c = FakeClient()
+    c.add(gx_person("P", "Philippe V le Long", "Male",
+                    [gx_fact("Birth", "1293", "+1293"), gx_fact("Death", "3 January 1322", "+1322-01-03")]))
+    c.personas["R"] = persona(("p", "Philip V", "Male", [gx_fact("Death", "3 Jan 1322", "+1322-01-03")]),
+                              collection="United States, Wikipedia, Prominent Persons Index, 1500-2022")
+    c.source("P", "S1", "Philip V", "https://familysearch.org/ark:/61903/1:1:R")
+    assert "source-wrong-time" not in codes(run(c, "P"), "P")
+
+
+def test_undated_marriage_naming_the_tree_spouse_is_kept():
+    c = FakeClient()
+    c.add(gx_person("U", "Ulrich IV von Württemberg", "Male",
+                    [gx_fact("Birth", "1340", "+1340"), gx_fact("Death", "1388", "+1388")]))
+    c.add(gx_person("E", "Elisabeth von Bayern", "Female", []))
+    c.marry("U", "E")
+    c.personas["R"] = persona(("u", "Ulrich von Wuerttenberg", "Male", []),
+                              [("e", "Elisabeth von Bayern", "Female")], [("Couple", "u", "e")],
+                              collection="Germany, Marriages, 1558-1929")
+    c.source("U", "S1", "Ulrich von Wuerttenberg", "https://familysearch.org/ark:/61903/1:1:R")
+    assert "source-wrong-time" not in codes(run(c, "U"), "U")
