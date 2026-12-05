@@ -549,7 +549,12 @@ def _not_named_issue(fam: Family, person: Person, pr, ev: SourceEval) -> Issue:
                      f"their relative(s) {', '.join(n for _, n in kin)}: {hint}. Check the "
                      "image; the index may be wrong.", penalty=0.5)
     blank_any = any(not v.strip() for v in pr.names.values())
-    if blank_any or not nm.has_given_name(pr.principal_name):
+    # parents and godparents indexed by surname only ("Ribeiro do Valles", "Sasa"): the
+    # person may well be one of them, so it cannot be judged
+    surname_only = any(not nm.has_given_name(v) or len(nm.parse(v).tokens) == 1 and
+                       nm.parse(v).tokens[0] not in nm.COMMON_GIVEN
+                       for k, v in pr.names.items() if k != pr.principal_id and v.strip())
+    if blank_any or surname_only or not nm.has_given_name(pr.principal_name):
         return Issue("warning", "source-index-incomplete", person.id,
                      f"Attached record {what} cannot be checked: the index has blank or partial "
                      "names. Read the image to confirm it is about this person.", penalty=0.5)

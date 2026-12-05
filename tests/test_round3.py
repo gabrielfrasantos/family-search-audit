@@ -325,3 +325,16 @@ def test_year_only_siblings_are_not_too_close():
     c.child_of("T", "P")
     c.child_of("J", "P")
     assert "births-too-close" not in codes(run(c, "T"), "T")
+
+
+# ------------------------------------------------------------- generation 8 review
+def test_parents_indexed_by_surname_only_is_a_check():
+    """Luisa's 1804 baptism, parents indexed as 'Ribeiro do Valles', 'Sasa'."""
+    c = FakeClient()
+    c.add(gx_person("M", "Manuel Joaquim Ribeiro do Valle", "Male", [gx_fact("Birth", "1770", "+1770")]))
+    c.personas["B"] = persona(("c", "Luisa", "Female", [gx_fact("Christening", "26 August 1804", "+1804-08-26")]),
+                              [("a", "Ribeiro do Valles", "Male"), ("b", "Sasa", "Female")],
+                              [("ParentChild", "a", "c"), ("ParentChild", "b", "c")])
+    c.source("M", "S1", "Batismo", "https://familysearch.org/ark:/61903/1:1:B")
+    r = run(c, "M")
+    assert "source-other-person" not in codes(r, "M") and "source-index-incomplete" in codes(r, "M")
