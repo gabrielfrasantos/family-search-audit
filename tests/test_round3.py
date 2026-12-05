@@ -338,3 +338,15 @@ def test_parents_indexed_by_surname_only_is_a_check():
     c.source("M", "S1", "Batismo", "https://familysearch.org/ark:/61903/1:1:B")
     r = run(c, "M")
     assert "source-other-person" not in codes(r, "M") and "source-index-incomplete" in codes(r, "M")
+
+
+# ------------------------------------------------------------- generation 9 review
+def test_garbled_index_with_researcher_title_is_not_another_person():
+    c = FakeClient()
+    c.add(gx_person("J", "Joaquim José Ribeiro do Vale", "Male", [gx_fact("Birth", "1751", "+1751")]))
+    c.personas["B"] = persona(("c", "Regina", "Female", [gx_fact("Christening", "1770", "+1770")]),
+                              [("a", "Martins Bahia", "Male")])
+    c.source("J", "S1", "Batismo de Joaquina, fª de Joaquim José Ribeiro do Valle e Antônia Maria",
+             "https://familysearch.org/ark:/61903/1:1:B")
+    r = run(c, "J")
+    assert "source-other-person" not in codes(r, "J") and "index-garbled-titled" in codes(r, "J")

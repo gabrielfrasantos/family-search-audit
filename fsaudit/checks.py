@@ -382,6 +382,16 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
         ev.match, ev.matched_name = best, pr.names.get(best_id, "")
         ev.role = pr.role_of(best_id) if best and best.ok else "?"
         if not best or not best.ok:
+            if any(nm.ocr_tokens_contain(n, (s.title or "").split())[0] for n in person.names):
+                # the index is garbled ("Regina"), but the researcher who attached it read the
+                # entry and titled it with this person's name: trust the title, flag lightly
+                ev.role = "-"
+                ev.notes.append("index garbled; the source title names this person")
+                issues.append(Issue("info", "index-garbled-titled", person.id,
+                                    f"Index of '{s.title[:70]}' does not show this person's name, but "
+                                    "the source title does: the index is probably garbled."))
+                evals.append(ev)
+                continue
             issues.append(_not_named_issue(fam, person, pr, ev))
             ev.notes.append("name not found in record")
             evals.append(ev)
