@@ -103,6 +103,8 @@ def _raw_tokens(name: str) -> list[str]:
         s = s.split(",")[0]
     s = strip_accents(s).lower()
     s = s.replace("ª", "a").replace("º", "o")
+    # superscript endings written after a dot by the indexer: "Ant.O" = Antº, "Joz.e"
+    s = re.sub(r"\b([a-z]{2,})\.([a-z]{1,2})\b", r"\1\2", s)
     s = re.sub(r"[^a-z\s.]", " ", s)
     toks = [t.strip(".") for t in s.split() if t.strip(".")]
     out = [t for t in toks if t not in TITLES and not (_ROMAN.match(t) and t not in ("", "d", "e"))]
@@ -178,6 +180,14 @@ def _alt_sim(a: tuple[str, ...], b: tuple[str, ...]) -> float:
 
 
 # Full given names that are never abbreviations of a longer one ("Maria" is not "Mariana").
+# Iberian surnames that indexes sometimes give alone, with no given name
+COMMON_SURNAMES = {"correa", "correia", "fernandes", "fernandez", "goncalves", "gonzalez", "rodrigues",
+                   "rodriguez", "silva", "souza", "sousa", "santos", "pereira", "oliveira", "costa",
+                   "carvalho", "almeida", "ferreira", "gomes", "gomez", "martins", "martinez", "lopes",
+                   "lopez", "nunes", "dias", "alves", "ribeiro", "pinto", "garcia", "machado", "teixeira",
+                   "mendes", "barbosa", "moreira", "rocha", "cardoso", "araujo", "fonseca", "vieira",
+                   "soares", "azevedo", "medeiros", "freitas", "andrade", "cunha", "leal", "vargas"}
+
 COMMON_GIVEN = {"maria", "ana", "rosa", "rita", "joao", "jose", "luis", "luiz", "pedro", "paulo",
                 "bento", "ines", "isabel", "clara", "julia", "marta", "joana", "maria", "tome",
                 "luzia", "lusia", "lucia", "lusia", "mariana", "manoel", "manuel", "antonio",
@@ -336,6 +346,8 @@ def has_given_name(name: str) -> bool:
     """False for blank, '<Unknown>' or surname-only index entries ('de Araújo Vigra').
     A lone given name ('Luiza') is normal in baptisms and counts as having one."""
     raw = _raw_tokens((name or "").split(",")[0].split("“")[0].split('"')[0])
+    if len(raw) == 1 and raw[0] in COMMON_SURNAMES:
+        return False     # burial indexed just 'Correa'
     return bool(raw) and "unknown" not in raw and raw[0] not in PARTICLES
 
 
