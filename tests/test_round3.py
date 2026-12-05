@@ -416,3 +416,15 @@ def test_grandmother_namesake_a_century_later_is_wrong_record():
 
 def test_grandmother_at_a_plausible_grandchilds_baptism_is_kept():
     assert "source-wrong-time" not in codes(_grandmother_case(1712), "B")
+
+
+def test_burial_indexed_by_surname_only_is_a_check_not_another_person():
+    """Rio de Janeiro 1702 burial indexed only as 'Correa' for Catarina Correa."""
+    c = FakeClient()
+    c.add(gx_person("C", "Catarina Correa", "Female",
+                    [gx_fact("Birth", "about 1635", "A+1635"), gx_fact("Death", "1702", "+1702")]))
+    c.personas["R"] = persona(("c", "Correa", "Female", [gx_fact("Burial", "1702", "+1702")]),
+                              collection="Brasil, Rio de Janeiro, Registros da Igreja Católica, 1616-1980")
+    c.source("C", "S1", "Correa", "https://familysearch.org/ark:/61903/1:1:R")
+    r = run(c, "C")
+    assert "source-other-person" not in codes(r, "C")
