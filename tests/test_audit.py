@@ -294,7 +294,15 @@ def test_inventory_on_the_wife_counts_for_the_husband_and_the_named_child():
     assert r.scores["HUSB"].document == 2               # named by full name in the reason
     assert r.scores["KID"].document == 2                # given name + other parent named
     assert r.scores["KID2"].document == 0               # not listed: no evidence for her
-    assert r.scores["KID"].link < 2                     # a cited document never proves a link
+    assert r.scores["KID"].link == 2                    # listed as a child, both parents named
+    assert r.scores["HUSB"].link == 0                   # no parents in the tree
+
+
+def test_cited_document_without_children_words_names_no_parent():
+    c = _inventory_family()
+    c.reasons_[("WIFE", "INV")] = "Arquivo Público, vol. 25 fls. 115. Tomé Lima Prado e Inês."
+    r = run_audit(c, "HUSB", Options(hints=False), log=lambda *_: None)
+    assert r.scores["KID"].link < 2
 
 
 def test_inventory_attached_to_both_counts_once():

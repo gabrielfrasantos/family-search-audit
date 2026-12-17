@@ -22,8 +22,9 @@
                0   = no parents in the tree
                A parent counts as named when one of the person's own primary records names
                them, or when that parent has a primary record documenting this child.
-               Only records read here can name a parent: a cited document or an unreadable
-               record counts as evidence, never as proof of a link.
+               A record read here can name a parent; so can a cited archive document whose
+               title, citation or attach reason lists the person as a child and gives the
+               parent's full name (trusted, not read). An unreadable indexed record never does.
   Ceiling      Document 0–1 cannot be above Hypothesis (4.9); Document 2 cannot be Proven (8.9).
 
 The score is a pure function of its inputs: the same evaluations and issues give the same
@@ -147,7 +148,7 @@ def score_person(fam: Family, person: Person, evals: list[SourceEval],
     parents = [p for p in dict.fromkeys(fam.parents_of.get(person.id, []))]
     named: set[str] = set()
     for e in evals:
-        if e.is_primary and e.is_about_person:
+        if e.is_primary and (e.is_about_person or e.source.kind == "cited-record"):
             named |= e.parents_named
     if isinstance(child_link_docs, Mapping):
         named |= child_link_docs.get(person.id, set())

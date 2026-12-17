@@ -719,6 +719,41 @@ def sources_naming_relatives(fam: Family, evals: dict[str, list[SourceEval]]) ->
     return out
 
 
+FILIATION_WORDS = ("filho", "filha", "filhos", "filhas", "filiação", "filiacao", "herdeiro", "herdeira",
+                   "órfão", "orfão", "orfao", "órfã", "orfa", "child", "children", "son of", "daughter of",
+                   "kind van", "kinderen", "zoon van", "dochter van")
+
+
+def cited_filiation(fam: Family, evals: dict[str, list[SourceEval]]) -> None:
+    """Let a cited archive document name a person's parents.
+
+    The document is not read here; this trusts the reference and the reason given when it
+    was attached. It names the parents of X when its title, citation or attach reason speak
+    of children (filhos, herdeiros…), give X's given name and give the full name of the
+    parent. Only those parents count as named."""
+    for x, lst in evals.items():
+        px = fam.people.get(x)
+        parents = [p for p in fam.parents_of.get(x, []) if p in fam.people]
+        if px is None or not parents or not px.name.split():
+            continue
+        for e in lst:
+            s = e.source
+            if s.kind != "cited-record":
+                continue
+            text = f"{s.title} {s.citation} {s.reason}"
+            low = text.lower()
+            if not any(w in low for w in FILIATION_WORDS):
+                continue
+            tokens = text.split()
+            if not nm.ocr_tokens_contain(px.name.split()[0], tokens)[0]:
+                continue
+            named = {p for p in parents
+                     if any(nm.ocr_tokens_contain(n, tokens)[0] for n in fam.people[p].names if n)}
+            if named:
+                e.parents_named = set(e.parents_named) | named
+                e.notes.append("cited document lists this person as a child of the named parents")
+
+
 def missing_fact_sources(person: Person, evals: list[SourceEval]) -> list[Issue]:
     covered = set()
     for ev in evals:

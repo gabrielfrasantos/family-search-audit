@@ -10,6 +10,7 @@ from .checks import (
     Issue,
     SourceEval,
     check_family,
+    cited_filiation,
     cross_person_checks,
     evaluate_sources,
     missing_fact_sources,
@@ -65,6 +66,7 @@ def run_audit(client, pid: str, opt: Options, log: Callable[[str], None] = print
     issues += cross_person_checks(fam, evals)
     for x, extra in sources_naming_relatives(fam, evals).items():
         evals[x] = evals[x] + extra
+    cited_filiation(fam, evals)
 
     # child id -> tree parents who carry a primary record documenting that child's parentage
     child_link_docs: dict[str, set[str]] = {}

@@ -407,7 +407,7 @@ def test_legacy_migrated_citations_are_not_cited_records():
     assert classify_source(s) != "cited-record"
 
 
-def test_a_cited_record_is_primary_but_never_names_a_parent():
+def test_a_cited_record_is_primary_and_names_no_parent_by_itself():
     cited = SourceEval(source=SourceRef(id="INV", kind="cited-record"), role="named")
     sc = score([cited, derived(1)])
     assert sc.document == 2
