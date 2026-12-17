@@ -292,7 +292,7 @@ class Person:
     @classmethod
     def from_gx(cls, data: dict, pid: str) -> Person:
         persons = data.get("persons", []) or []
-        raw = next((p for p in persons if p.get("id") == pid), persons[0] if persons else {})
+        raw: dict = next((p for p in persons if p.get("id") == pid), persons[0] if persons else {})
         # A merged person is served under the surviving ID (FamilySearch redirects the old
         # one): use that ID, so the person matches the IDs used in relationships.
         pid = raw.get("id") or pid
