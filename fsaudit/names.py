@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
+_rf_ratio: Callable[[str, str], float] | None
 try:  # optional, faster and slightly better
-    from rapidfuzz.fuzz import ratio as _rf_ratio  # type: ignore
+    from rapidfuzz.fuzz import ratio as _rf_ratio
 except Exception:  # pragma: no cover
     _rf_ratio = None
 
@@ -163,7 +165,7 @@ def _sim(a: str, b: str) -> float:
         return 1.0
     if not a or not b:
         return 0.0
-    if _rf_ratio:
+    if _rf_ratio is not None:
         return _rf_ratio(a, b) / 100.0
     return SequenceMatcher(None, a, b).ratio()
 
@@ -189,8 +191,8 @@ COMMON_SURNAMES = {"correa", "correia", "fernandes", "fernandez", "goncalves", "
                    "soares", "azevedo", "medeiros", "freitas", "andrade", "cunha", "leal", "vargas"}
 
 COMMON_GIVEN = {"maria", "ana", "rosa", "rita", "joao", "jose", "luis", "luiz", "pedro", "paulo",
-                "bento", "ines", "isabel", "clara", "julia", "marta", "joana", "maria", "tome",
-                "luzia", "lusia", "lucia", "lusia", "mariana", "manoel", "manuel", "antonio",
+                "bento", "ines", "isabel", "clara", "julia", "marta", "joana", "tome",
+                "luzia", "lusia", "lucia", "mariana", "manoel", "manuel", "antonio",
                 "antonia", "francisco", "francisca", "joaquim", "joaquina", "domingos", "felipe",
                 "filipe", "miguel", "gabriel", "vicente", "bernardo", "caetano", "ignacio",
                 "inacio", "ignacia", "inacia", "teresa", "tereza", "jeronimo", "gertrudes",

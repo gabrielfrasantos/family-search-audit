@@ -55,11 +55,16 @@ def _a(url: str, text: str) -> str:
     return f'<a href="{escape(url)}" target="_blank" rel="noopener">{escape(text)}</a>' if url else escape(text)
 
 
+def _birth_year(p) -> int:
+    b = p.birth
+    return b.year if b is not None and b.year else 9999
+
+
 def render_html(r: AuditResult) -> str:
     fam = r.family
     P = fam.people
     focus = fam.focus
-    order = sorted(r.scores, key=lambda x: (ROLE_ORDER.get(P[x].role, 9), P[x].birth.year if P[x].birth else 9999))
+    order = sorted(r.scores, key=lambda x: (ROLE_ORDER.get(P[x].role, 9), _birth_year(P[x])))
     weakest = min(r.scores.values(), key=lambda s: s.total) if r.scores else None
     errors = [i for i in r.issues if i.severity == "error"]
     warnings = [i for i in r.issues if i.severity == "warning"]
@@ -123,7 +128,7 @@ def render_html(r: AuditResult) -> str:
     ids = order + [s for s, _ in fam.siblings if s not in r.scores]
     for x in ids:
         p = P[x]
-        s = r.scores.get(x)
+        s = r.scores.get(x)  # type: ignore[assignment]   # None for siblings not scored
         h.append("<div class='card'><header>")
         h.append(f"<h3>{_a(p.url, p.label)} <small>{ROLE_LABEL.get(p.role, p.role)}</small></h3>")
         if s:
@@ -154,18 +159,21 @@ def render_html(r: AuditResult) -> str:
                         notes.append(f"documents child {P[e.supports_child].name} ✓")
                     if e.supports_spouse:
                         notes.append("names the spouse ✓")
+                    event = f"<br><small>{escape(e.event)}</small>" if e.event else ""
                     h.append(f"<tr><td>{_a(src.url, src.title or src.id)}</td>"
-                             f"<td>{KIND_LABEL.get(src.kind, src.kind)}{('<br><small>' + escape(e.event) + '</small>') if e.event else ''}</td>"
-                             f"<td>{escape(e.role)}</td><td>{mt}</td><td><small>{escape('; '.join(notes))}</small></td></tr>")
+                             f"<td>{KIND_LABEL.get(src.kind, src.kind)}{event}</td>"
+                             f"<td>{escape(e.role)}</td><td>{mt}</td>"
+                             f"<td><small>{escape('; '.join(notes))}</small></td></tr>")
                 h.append("</table>")
-        for sid, o in r.ocr.get(x, []):
+        for _sid, o in r.ocr.get(x, []):
             bad = "" if o.readable else " ocrbad"
             found = ", ".join(f"{k} → “{v}”" for k, v in o.names_found.items())
             h.append(f"<div class='ocr{bad}'><b>OCR</b> {_a(ARK_URL.format(o.image_ark), o.image_ark)}: "
                      f"<b>{escape(o.status.upper())}</b>"
                      + (f" (confidence {o.mean_conf:.0f}, {o.good_words} clear words)" if o.engine else "")
                      + (f"<br>Names found: {escape(found)}" if found else "")
-                     + (f"<br>Not found: {escape(', '.join(o.names_missing[:6]))}" if o.names_missing and o.readable else "")
+                     + (f"<br>Not found: {escape(', '.join(o.names_missing[:6]))}"
+                        if o.names_missing and o.readable else "")
                      + (f"<br>Years on page: {', '.join(map(str, o.years[:12]))}" if o.years else "")
                      + (f"<br><small>{escape(o.message)}</small>" if o.message else "")
                      + "</div>")
@@ -180,8 +188,11 @@ def render_html(r: AuditResult) -> str:
         h.append("<h2>Notes</h2><ul>" + "".join(f"<li>{escape(n)}</li>" for n in fam.notes) + "</ul>")
     h.append("""<h2>How to read this</h2><ul class='muted'>
 <li><b>Score</b> = Document (0–4) + Consistency (0–4) + Parent link (0–2). 9–10 Proven · 7–8.9 Probable (strong)
-· 5–6.9 Probable · 3–4.9 Hypothesis · below 3 Weak. People with only trees or compilations as sources are capped at Hypothesis.</li>
-<li><b>Name check</b>: exact / variant (abbreviation or spelling, e.g. “Bento Ferra Moreyra”) / weak / single
+· 5–6.9 Probable · 3–4.9 Hypothesis · below 3 Weak.
+People with only trees or compilations as sources are capped at Hypothesis.
+Parent link: 2 when a record names every tree parent, 1.5 when it names only some, 1 when the parents are
+linked without such a record (0.5 without any primary record).</li>
+<li><b>Name check</b>: exact / variant (abbreviation or spelling, e.g. “Joaqm Arants”) / weak / single
 (only a given name, common in baptisms) / mismatch (likely another person).</li>
 <li><b>OCR</b> on handwritten parish books is unreliable. “NOT READABLE” means the page must be read by eye;
 it does not mean the record is wrong.</li>
@@ -209,7 +220,7 @@ def render_markdown(r: AuditResult) -> str:
         for t, u in l.links[:3]:
             out.append(f"  - [{t}]({u})")
     for x, lst in r.ocr.items():
-        for sid, o in lst:
+        for _sid, o in lst:
             out.append(f"- OCR {o.image_ark} ({P[x].name}): {o.status} {o.message}")
     return "\n".join(out) + "\n"
 

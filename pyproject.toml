@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "family-search-audit"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Read-only FamilySearch tree auditor: documentation scores, date and relationship checks, name variants and research leads"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,7 +12,8 @@ dependencies = ["requests>=2.28", "rapidfuzz>=3.0"]
 
 [project.optional-dependencies]
 ocr = ["pillow>=10.0", "pytesseract>=0.3.10", "numpy>=1.24"]
-dev = ["pytest>=7", "pillow>=10.0"]
+easyocr = ["family-search-audit[ocr]", "easyocr>=1.7"]
+dev = ["pytest>=7", "hypothesis>=6", "pillow>=10.0", "ruff>=0.6", "mypy>=1.10", "types-requests"]
 
 [project.scripts]
 fsaudit = "fsaudit.cli:main"
@@ -20,5 +21,26 @@ fsaudit = "fsaudit.cli:main"
 [tool.setuptools]
 packages = ["fsaudit"]
 
+[tool.setuptools.dynamic]
+version = { attr = "fsaudit.__version__" }
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = [
+  "E741",   # `l` for a lead or a line reads fine here
+  "B905",   # zip() over sequences equal in length by construction
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501", "E402"]
+
+[tool.mypy]
+files = ["fsaudit"]
+ignore_missing_imports = true

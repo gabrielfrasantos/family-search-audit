@@ -11,9 +11,10 @@ import json
 import os
 import re
 import time
-from pathlib import Path
+from collections.abc import Callable
 from email.utils import parsedate_to_datetime
-from typing import Any, Callable, Optional
+from pathlib import Path
+from typing import Any
 
 import requests
 
@@ -27,7 +28,7 @@ class AuthError(RuntimeError):
 
 
 class FamilySearchClient:
-    def __init__(self, token: Optional[str], cache_dir: str | Path = ".fscache",
+    def __init__(self, token: str | None, cache_dir: str | Path = ".fscache",
                  delay: float = 0.4, offline: bool = False, max_age_hours: float = 24.0,
                  refresh: bool = False, log: Callable[[str], None] = lambda _m: None):
         self.token = (token or "").strip()
@@ -118,7 +119,7 @@ class FamilySearchClient:
             return r
         return r
 
-    def get_json(self, path: str, accept: str = FS_JSON) -> Optional[dict[str, Any]]:
+    def get_json(self, path: str, accept: str = FS_JSON) -> dict[str, Any] | None:
         """GET a JSON resource. Returns None for 204/404/403 (missing or restricted)."""
         url = path if path.startswith("http") else BASE + path
         cp = self._cache_path(url + accept)
@@ -147,7 +148,7 @@ class FamilySearchClient:
         self._store(cp, json.dumps(data).encode("utf-8"))
         return data
 
-    def get_bytes(self, url: str, accept: str = "image/jpeg") -> Optional[bytes]:
+    def get_bytes(self, url: str, accept: str = "image/jpeg") -> bytes | None:
         """Binary resources (images, tiles) do not change: cached without expiry.
         Only permanent refusals are cached as empty; transient failures are retried next time."""
         cp = self._cache_path(url, "bin")
@@ -164,40 +165,40 @@ class FamilySearchClient:
         self._store(cp, r.content)
         return r.content
 
-    def get_text(self, url: str, accept: str = "application/xml") -> Optional[str]:
+    def get_text(self, url: str, accept: str = "application/xml") -> str | None:
         b = self.get_bytes(url, accept)
         return b.decode("utf-8", "replace") if b else None
 
     # -- endpoints -------------------------------------------------------------------
-    def current_user(self) -> Optional[dict]:
+    def current_user(self) -> dict | None:
         return self.get_json("/platform/users/current")
 
-    def person(self, pid: str) -> Optional[dict]:
+    def person(self, pid: str) -> dict | None:
         return self.get_json(f"/platform/tree/persons/{pid}")
 
-    def parents(self, pid: str) -> Optional[dict]:
+    def parents(self, pid: str) -> dict | None:
         return self.get_json(f"/platform/tree/persons/{pid}/parents")
 
-    def spouses(self, pid: str) -> Optional[dict]:
+    def spouses(self, pid: str) -> dict | None:
         return self.get_json(f"/platform/tree/persons/{pid}/spouses")
 
-    def children(self, pid: str) -> Optional[dict]:
+    def children(self, pid: str) -> dict | None:
         return self.get_json(f"/platform/tree/persons/{pid}/children")
 
-    def sources(self, pid: str) -> Optional[dict]:
+    def sources(self, pid: str) -> dict | None:
         return self.get_json(f"/platform/tree/persons/{pid}/sources")
 
-    def persona(self, ark_id: str) -> Optional[dict]:
+    def persona(self, ark_id: str) -> dict | None:
         return self.get_json(f"/platform/records/personas/{ark_id}")
 
-    def tree_user_id(self) -> Optional[str]:
+    def tree_user_id(self) -> str | None:
         if not hasattr(self, "_tree_uid"):
             me = self.current_user() or {}
             u = (me.get("users") or [{}])[0]
             self._tree_uid = u.get("treeUserId") or u.get("id")
         return self._tree_uid
 
-    def preferred_parents_rel(self, pid: str) -> Optional[str]:
+    def preferred_parents_rel(self, pid: str) -> str | None:
         """Id of the child-and-parents relationship the user marked as preferred for pid,
         or None when none is set (or it cannot be read). The API answers with a Location
         header pointing at the relationship."""
@@ -231,14 +232,14 @@ class FamilySearchClient:
             self._store(cp, json.dumps({"id": rid}).encode("utf-8"))
         return rid
 
-    def record_hints(self, pid: str) -> Optional[dict]:
+    def record_hints(self, pid: str) -> dict | None:
         return self.get_json(
             f"/platform/tree/persons/{pid}/matches?collection="
             "https://familysearch.org/platform/collections/records",
             accept="application/x-gedcomx-atom+json")
 
 
-def _retry_after(value: Optional[str], default: float) -> float:
+def _retry_after(value: str | None, default: float) -> float:
     """Retry-After is either seconds or an HTTP date."""
     if not value:
         return default
@@ -252,7 +253,7 @@ def _retry_after(value: Optional[str], default: float) -> float:
         return default
 
 
-def load_token(cli_token: Optional[str]) -> Optional[str]:
+def load_token(cli_token: str | None) -> str | None:
     """Token order: --token, FS_TOKEN env var, .fstoken file in the working folder."""
     if cli_token:
         return cli_token

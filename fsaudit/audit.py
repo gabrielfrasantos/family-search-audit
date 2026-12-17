@@ -1,13 +1,19 @@
 """Run the whole audit for one person and their direct relatives."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
 
-from .checks import (Issue, SourceEval, check_family, cross_person_checks, evaluate_sources,
-                     missing_fact_sources)
+from .checks import (
+    Issue,
+    SourceEval,
+    check_family,
+    cross_person_checks,
+    evaluate_sources,
+    missing_fact_sources,
+)
 from .client import AuthError
 from .leads import Lead, build_leads, parse_hints
 from .model import Family, gather_family, load_sources
@@ -51,13 +57,18 @@ def run_audit(client, pid: str, opt: Options, log: Callable[[str], None] = print
     issues = check_family(fam)
     evals: dict[str, list[SourceEval]] = {}
     for x in to_source:
-        ev, iss = evaluate_sources(fam, fam.people[x])
-        evals[x] = ev
+        found, iss = evaluate_sources(fam, fam.people[x])
+        evals[x] = found
         issues += iss
-        issues += missing_fact_sources(fam.people[x], ev)
+        issues += missing_fact_sources(fam.people[x], found)
     issues += cross_person_checks(fam, evals)
 
-    child_link_docs = {e.supports_child for lst in evals.values() for e in lst if e.supports_child}
+    # child id -> tree parents who carry a primary record documenting that child's parentage
+    child_link_docs: dict[str, set[str]] = {}
+    for parent_id, lst in evals.items():
+        for e in lst:
+            if e.supports_child and e.is_primary:
+                child_link_docs.setdefault(e.supports_child, set()).add(parent_id)
 
     # OCR
     ocr: dict[str, list[tuple[str, OcrResult]]] = {}
@@ -110,7 +121,7 @@ def run_audit(client, pid: str, opt: Options, log: Callable[[str], None] = print
                 except Exception as e:
                     log(f"  hints for {fam.people[x].name} unavailable: {e}")
                     hints[x] = []
-    leads = build_leads(fam, evals, hints, child_link_docs)
+    leads = build_leads(fam, evals, hints, {x: sc.parents_named for x, sc in scores.items()})
     issues.sort(key=lambda i: i.sort_key)
     stats = {
         "people": len(fam.people),

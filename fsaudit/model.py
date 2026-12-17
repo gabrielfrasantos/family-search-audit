@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable, Optional
 
 from .dates import FuzzyDate, parse_gx_date
 
@@ -21,12 +21,12 @@ def short_type(t: str) -> str:
 @dataclass
 class Fact:
     type: str
-    date: Optional[FuzzyDate]
+    date: FuzzyDate | None
     date_text: str = ""
     place: str = ""
 
     @classmethod
-    def from_gx(cls, f: dict) -> "Fact":
+    def from_gx(cls, f: dict) -> Fact:
         d = f.get("date") or {}
         return cls(short_type(f.get("type", "")), parse_gx_date(d), d.get("original", "") or "",
                    (f.get("place") or {}).get("original", "") or "")
@@ -90,11 +90,11 @@ class Persona:
         """Local ids the record gives as children of local_id."""
         return [c for c, ps in self.parents_of.items() if local_id in ps]
 
-    def parents_names(self, local_id: Optional[str] = None) -> list[str]:
+    def parents_names(self, local_id: str | None = None) -> list[str]:
         lid = local_id or self.principal_id
         return [self.names[p] for p in self.parents_of.get(lid, []) if p in self.names]
 
-    def spouse_names(self, local_id: Optional[str] = None) -> list[str]:
+    def spouse_names(self, local_id: str | None = None) -> list[str]:
         lid = local_id or self.principal_id
         out = []
         for a, b in self.couples:
@@ -105,7 +105,7 @@ class Persona:
         return out
 
     @classmethod
-    def from_gx(cls, ark: str, data: dict) -> "Persona":
+    def from_gx(cls, ark: str, data: dict) -> Persona:
         p = cls(ark=ark)
         for sd in data.get("sourceDescriptions", []) or []:
             rt = short_type(sd.get("resourceType", ""))
@@ -152,9 +152,9 @@ class SourceRef:
     about: str = ""
     citation: str = ""
     tags: list[str] = field(default_factory=list)
-    persona: Optional[Persona] = None
+    persona: Persona | None = None
     notes: str = ""              # researcher's note text on the source
-    kind: str = "other"          # record | image | tree | other
+    kind: str = "other"          # record | image | unread | tree | record-citation | other
 
     @property
     def image_ark(self) -> str:
@@ -203,7 +203,12 @@ RECORD_WORDS = ("church", "igreja", "catholic", "católica", "catolica", "catól
                 "passport", "passaporte", "passenger", "notarial", "notariais", "notary",
                 "inventário", "inventario", "testamento", "probate", "wills", "court",
                 "tribunal", "military", "militar", "land records", "sesmaria", "naturaliza",
-                "newspaper", "jornal", "obituar")
+                "newspaper", "jornal", "obituar",
+                # vital events in the languages of the collections met so far
+                "birth", "nascimento", "nascimentos", "nacimiento", "naissance", "geburt",
+                "geboorte", "nascit", "assento", "assentos", "taufe", "heirat", "huwelijk",
+                "matrimoni", "morti", "decess", "décès", "deces", "overlijd", "sterbe",
+                "defunç", "defunc", "sepultura", "enterro", "rol de", "lista nominativa")
 
 
 # Archives whose online viewers show the original registers.
@@ -220,7 +225,9 @@ def classify_source(s: SourceRef) -> str:
     if any(w in text for w in TREE_WORDS) or re.search(r"\b(geni|igi)\b", text):
         return "tree"
     if s.persona is not None:
-        return "record" if any(w in text for w in RECORD_WORDS) or not s.persona.collection else "tree"
+        # FamilySearch's indexed collections are archive series; the compilations among them
+        # (IGI, Ancestral File, Find a Grave, family histories…) were caught just above.
+        return "record"
     if any(h in (s.about or "") for h in ARCHIVE_HOSTS) and any(w in text for w in RECORD_WORDS):
         return "image"      # a register read on an archive's own viewer (Culturaçores, Digitarq…)
     if s.image_ark:
@@ -250,7 +257,7 @@ class Person:
     def url(self) -> str:
         return TREE_URL.format(self.id)
 
-    def fact(self, *types: str) -> Optional[Fact]:
+    def fact(self, *types: str) -> Fact | None:
         for t in types:
             for f in self.facts:
                 if f.type == t and (f.date or f.place):
@@ -258,7 +265,7 @@ class Person:
         return None
 
     @property
-    def birth(self) -> Optional[FuzzyDate]:
+    def birth(self) -> FuzzyDate | None:
         f = self.fact("Birth")
         if f and f.date:
             return f.date
@@ -269,7 +276,7 @@ class Person:
         return None
 
     @property
-    def death(self) -> Optional[FuzzyDate]:
+    def death(self) -> FuzzyDate | None:
         for t in DEATH_TYPES:          # a place-only Death must not hide a dated Burial
             f = self.fact(t)
             if f and f.date:
@@ -283,7 +290,7 @@ class Person:
         return f"{self.name} ({b}–{d}) [{self.id}]"
 
     @classmethod
-    def from_gx(cls, data: dict, pid: str) -> "Person":
+    def from_gx(cls, data: dict, pid: str) -> Person:
         persons = data.get("persons", []) or []
         raw = next((p for p in persons if p.get("id") == pid), persons[0] if persons else {})
         # A merged person is served under the surviving ID (FamilySearch redirects the old
@@ -307,7 +314,7 @@ class Person:
 @dataclass
 class Couple:
     spouse_id: str
-    marriage: Optional[Fact] = None
+    marriage: Fact | None = None
 
 
 @dataclass
@@ -339,7 +346,7 @@ class PersonNotFound(RuntimeError):
     pass
 
 
-def parent_sets(data: Optional[dict]) -> list[tuple[str, str, list[str]]]:
+def parent_sets(data: dict | None) -> list[tuple[str, str, list[str]]]:
     """(relationship id, child, [parents]) for each child-and-parents relationship."""
     out = []
     for r in (data or {}).get("childAndParentsRelationships", []) or []:
@@ -349,7 +356,7 @@ def parent_sets(data: Optional[dict]) -> list[tuple[str, str, list[str]]]:
     return out
 
 
-def _rels_parents(data: Optional[dict]) -> list[tuple[str, list[str]]]:
+def _rels_parents(data: dict | None) -> list[tuple[str, list[str]]]:
     out = []
     for r in (data or {}).get("childAndParentsRelationships", []) or []:
         child = (r.get("child") or {}).get("resourceId", "")
@@ -368,7 +375,7 @@ def gather_family(client, pid: str, with_siblings: bool = True,
     def canon_all(ids: list[str]) -> list[str]:
         return list(dict.fromkeys(canon(x) for x in ids if x))
 
-    def load(pid_: str, role: str) -> Optional[Person]:
+    def load(pid_: str, role: str) -> Person | None:
         pid_ = canon(pid_)
         if pid_ in fam.people:
             return fam.people[pid_]
@@ -399,7 +406,7 @@ def gather_family(client, pid: str, with_siblings: bool = True,
         pid = focus.id
     log(f"Focus: {focus.label}")
 
-    def rels(data_: Optional[dict]) -> list[tuple[str, list[str]]]:
+    def rels(data_: dict | None) -> list[tuple[str, list[str]]]:
         """Relationships with every loaded ID replaced by its surviving ID."""
         out = []
         for child, ps in _rels_parents(data_):
@@ -518,7 +525,7 @@ def load_sources(client, person: Person, read_personas: bool = True,
                  log: Callable[[str], None] = lambda _m: None) -> None:
     data = client.sources(person.id) or {}
     descs = {d.get("id"): d for d in data.get("sourceDescriptions", []) or []}
-    refs = []
+    refs: list[dict] = []
     for p in data.get("persons", []) or []:
         if p.get("id") == person.id or not refs:
             refs = p.get("sources", []) or refs
@@ -538,6 +545,7 @@ def load_sources(client, person: Person, read_personas: bool = True,
             tags=[short_type(t.get("resource", "")) for t in ref.get("tags", []) or []],
             notes=" ".join(n.get("text", "") or "" for n in d.get("notes", []) or []),
         )
+        unread = False
         if read_personas and s.persona_ark:
             pdata = client.persona(s.persona_ark.split(":", 2)[-1])
             read += 1
@@ -545,6 +553,12 @@ def load_sources(client, person: Person, read_personas: bool = True,
                 log(f"      read {read}/{n_rec} indexed records of {person.name}")
             if pdata:
                 s.persona = Persona.from_gx(s.persona_ark, pdata)
+            else:
+                unread = True
         s.kind = classify_source(s)
+        if unread and s.kind != "tree":
+            # an indexed record we could not open (restricted, removed): still an attached
+            # record, but nothing in it can be checked
+            s.kind = "unread"
         person.sources.append(s)
     person.loaded_sources = True

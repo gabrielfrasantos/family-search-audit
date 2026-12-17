@@ -17,7 +17,6 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
 
 from . import names as nm
 from .dates import written_years
@@ -69,7 +68,7 @@ def _engines() -> tuple[tuple[str, str], ...]:
 
 
 def download_image(client, image_ark: str, target_width: int = 2600,
-                   out_dir: Path = Path("images")) -> tuple[Optional[object], str]:
+                   out_dir: Path = Path("images")) -> tuple[object | None, str]:
     """Stitch Deep Zoom tiles into one PIL image. Returns (image, message)."""
     try:
         from PIL import Image
@@ -92,7 +91,9 @@ def download_image(client, image_ark: str, target_width: int = 2600,
     root = ET.fromstring(xml)
     ns = {"d": root.tag.split("}")[0].strip("{")} if "}" in root.tag else {}
     size = root.find("d:Size", ns) if ns else root.find("Size")
-    W, H = int(size.get("Width")), int(size.get("Height"))
+    if size is None:
+        return None, "unexpected image description (no size)"
+    W, H = int(size.get("Width", 0)), int(size.get("Height", 0))
     ts, ov = int(root.get("TileSize", 256)), int(root.get("Overlap", 1))
     fmt = root.get("Format", "jpg")
     max_level = math.ceil(math.log2(max(W, H)))
@@ -142,7 +143,6 @@ def run_ocr(img, engine: str, lang: str) -> tuple[list[tuple[str, float]], str]:
         words = [(w, float(c)) for w, c in zip(data["text"], data["conf"]) if w.strip() and float(c) >= 0]
         return words, " ".join(w for w, _ in words)
     if engine == "easyocr":
-        import easyocr  # type: ignore
         import numpy as np  # type: ignore
         reader = _easy_reader(lang)
         res = reader.readtext(np.array(img.convert("RGB")), detail=1, paragraph=False)

@@ -141,6 +141,7 @@ def test_unrelated_medieval_record_still_flagged():
 # ------------------------------------------------------------- line confidence
 def test_line_confidence_multiplies_links():
     from types import SimpleNamespace as NS
+
     from fsaudit.tree_report import compute_chains
     anc = [NS(id=f"P{n}", ahnen=[n], generation=n.bit_length()) for n in (1, 2, 3, 4, 5)]
     link = {"P1": 2.0, "P2": 1.0, "P3": 0.5}
@@ -212,7 +213,7 @@ def test_researcher_titles_cover_events_and_index_typos_are_not_conflicts():
     c.add(gx_person("M", "Maria Aparecida de Lacerda", "Female", [gx_fact("Birth", "1913", "+1913")]))
     c.marry("G", "M")
     c.source("G", "S1", "Casamento civil de Olegario Rodrigues dos Reis e Maria de Carvalho, Bauru",
-             "https://www.familysearch.org/ark:/61903/3:1:DMFF-76F4-CFD2")
+             "https://www.familysearch.org/ark:/61903/3:1:DMIM-0003-001")
     c.personas["OB"] = persona(("p", "Olegario Rodrigues dos Reis", "Male",
                                 [gx_fact("Death", "1723", "+1723"), gx_fact("Birth", "1899", "+1899")]))
     c.source("G", "S2", "Óbito de Olegario Rodrigues dos Reis, Bauru (SP), 23 out 1975",
@@ -433,7 +434,7 @@ def test_burial_indexed_by_surname_only_is_a_check_not_another_person():
 # ------------------------------------------------------------- generation 14 review
 def _domingos(note):
     c = FakeClient()
-    c.add(gx_person("D", "Domingos Bastos do Vale", "Male",
+    c.add(gx_person("D", "Caetano Francisco do Prado", "Male",
                     [gx_fact("Birth", "about 1565", "A+1565"), gx_fact("Death", "22 de junho de 1647", "+1647-06-22")]))
     c.add(gx_person("M", "Maria Benedita", "Female", []))
     c.marry("D", "M")
@@ -444,8 +445,8 @@ def _domingos(note):
 
 def test_researcher_note_naming_another_wife_is_flagged():
     assert "source-other-couple" in _domingos(
-        "Neto paterno de Domingos Francisco e Maria Ferreira. Neto materno de Antonio Pereira Valente")
+        "Neto paterno de Caetano Francisco e Maria Ferreira. Neto materno de Antonio Pereira Valente")
 
 
 def test_researcher_note_naming_the_tree_wife_is_fine():
-    assert "source-other-couple" not in _domingos("Filho de Domingos Francisco e de sua mulher Maria Benedita")
+    assert "source-other-couple" not in _domingos("Filho de Caetano Francisco e de sua mulher Maria Benedita")

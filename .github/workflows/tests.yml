@@ -1,13 +1,24 @@
 name: tests
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
+          cache: pip
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
-      - run: pip install -r requirements.txt -r requirements-ocr.txt pytest
+      - run: pip install -e ".[dev,ocr]"
+      - name: No real family data (IDs, tokens, forbidden paths)
+        run: python scripts/check_real_data.py --all
+      - run: ruff check .
+      - run: mypy
       - run: python -m pytest -q

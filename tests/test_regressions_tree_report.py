@@ -160,9 +160,8 @@ def test_records_as_parent_count_as_documentation():
 
 def test_one_penalty_per_kind_of_problem():
     from fsaudit.checks import Issue
-    from fsaudit.model import Person
+    from fsaudit.model import Family, Person
     from fsaudit.scoring import score_person
-    from fsaudit.model import Family
     p = Person(id="X", name="X Y")
     fam = Family(focus=p, people={"X": p})
     issues = [Issue("warning", "date-conflict", "X", "a", penalty=1) for _ in range(5)]
@@ -171,9 +170,9 @@ def test_one_penalty_per_kind_of_problem():
 
 # ---------------------------------------------------------------- noise
 def test_alternate_name_only_when_it_adds_a_word():
-    assert nm.new_words("Maria Godinho", ["Maria Prates de Meireles"]) == []
-    assert nm.new_words("Anna Ign . Ca de Jezus", ["Gertrudes Ignacia Silveira"]) == []
-    assert nm.new_words("Gertrudes Ignacia Silveira", ["Gertrudes Inácia de Jesus"]) == ["Franca"]
+    assert nm.new_words("Maria Godinho", ["Maria Godinho de Meireles"]) == []
+    assert nm.new_words("Gertes Ign . Ca de Jezus", ["Gertrudes Inácia de Jesus"]) == []
+    assert nm.new_words("Gertrudes Ignacia Silveira", ["Gertrudes Inácia de Jesus"]) == ["Silveira"]
 
 
 def test_unsourced_birth_and_death_are_one_line():

@@ -1,6 +1,7 @@
 """Research leads: what is missing and ready-made searches (with name variants)."""
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
@@ -61,7 +62,9 @@ def _search_links(person: Person, kind: str, year: int | None, place: str,
 
 
 def build_leads(fam: Family, evals: dict[str, list[SourceEval]], hints: dict[str, list[tuple[str, str]]],
-                child_link_docs: set[str]) -> list[Lead]:
+                parents_named: Mapping[str, Iterable[str]]) -> list[Lead]:
+    """parents_named: person -> tree parents a record names (PersonScore.parents_named), so a
+    lead asks to prove exactly the parents the score counts as unproven."""
     leads: list[Lead] = []
     P = fam.people
     for pid in fam.scored_ids:
@@ -79,12 +82,16 @@ def build_leads(fam: Family, evals: dict[str, list[SourceEval]], hints: dict[str
         b = p.fact("Birth", "Christening", "Baptism")
         year = b.date.year if b and b.date else None
         place = b.place if b else ""
-        documented_link = any(e.names_parents for e in ev) or pid in child_link_docs
+        named = set(parents_named.get(pid, ()))
+        unproven = [x for x in parents if x.id not in named]
+        documented_link = not unproven
         links = _search_links(p, "birth", year, place, father, mother)
         if "Birth" not in covered and parents and not documented_link:
             leads.append(Lead(pid, 1, f"Find the baptism/birth record of {p.name} (would also prove the parents)",
-                              f"No record documents the birth, and the parents in the tree "
-                              f"({', '.join(x.name for x in parents)}) are not named in any attached "
+                              f"No record documents the birth, and the tree "
+                              f"{'parent' if len(unproven) == 1 else 'parents'} "
+                              f"({', '.join(x.name for x in unproven)}) {'is' if len(unproven) == 1 else 'are'} "
+                              "not named in any attached "
                               "record. A baptism names the parents (in Portugal the grandparents too); "
                               "the marriage record or a parent's inventory are alternatives.", links))
         elif "Birth" not in covered:
@@ -93,8 +100,12 @@ def build_leads(fam: Family, evals: dict[str, list[SourceEval]], hints: dict[str
                               "No attached record documents the birth. A baptism usually names "
                               "the parents (and in Portugal the grandparents too).", links))
         elif parents and not documented_link:
-            leads.append(Lead(pid, 1, f"Prove the parents of {p.name}",
-                              f"Parents in the tree ({', '.join(x.name for x in parents)}) are not "
+            what = "parents" if len(unproven) == len(parents) else (
+                "father" if unproven[0].gender.lower().startswith("m") else
+                "mother" if unproven[0].gender.lower().startswith("f") else "other parent")
+            leads.append(Lead(pid, 1, f"Prove the {what} of {p.name}",
+                              f"{', '.join(x.name for x in unproven)} "
+                              f"{'is' if len(unproven) == 1 else 'are'} in the tree but not "
                               "named in any attached record. Look for the marriage (names both sets "
                               "of parents) or a parent's inventory.", links))
         if not parents:

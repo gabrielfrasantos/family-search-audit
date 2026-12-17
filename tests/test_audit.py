@@ -4,7 +4,7 @@ import pytest
 
 from fsaudit import names as nm
 from fsaudit.audit import Options, run_audit
-from fsaudit.dates import parse_text, parse_formal, written_years
+from fsaudit.dates import parse_formal, parse_text, written_years
 from fsaudit.report import render_html, render_markdown
 
 from .fake import domingos_family
@@ -34,7 +34,7 @@ def test_mismatch(a, b):
 
 
 def test_single_name_is_flagged_weak():
-    m = nm.compare("Domingos", "Bento Ferreira Moreira")
+    m = nm.compare("Bento", "Bento Ferreira Moreira")
     assert m.level == "single" and m.score < 0.8
 
 
@@ -48,7 +48,7 @@ def test_search_variants_include_abbreviations():
 
 
 def test_ocr_name_search():
-    toks = "filha legitima de Bento Ferra Moreyra e de Gertes Inca Silvra".split()
+    toks = ["filha", "legitima", "de", "Bento", "Ferra", "Moreyra", "e", "de", "Gertes", "Inca", "Silvra"]
     assert nm.ocr_tokens_contain("Bento Ferreira Moreira", toks)[0]
     assert nm.ocr_tokens_contain("Gertrudes Ignacia Silveira", toks)[0]
     assert not nm.ocr_tokens_contain("Joaquim Silva", toks)[0]
@@ -123,7 +123,7 @@ def test_leads_have_variant_links(result):
     titles = [l.title for l in result.leads]
     assert any("marriage" in t.lower() for t in titles)
     urls = " ".join(u for l in result.leads for _, u in l.links)
-    assert "Domos" in urls
+    assert "Moreyra" in urls
 
 
 def test_report_renders(result, tmp_path: Path):
@@ -133,9 +133,9 @@ def test_report_renders(result, tmp_path: Path):
 
 
 # ---------------------------------------------------------------- regressions
-from fsaudit.model import Person, Persona  # noqa: E402
+from fsaudit.model import Person, Persona
 
-from .fake import gx_fact, gx_person  # noqa: E402
+from .fake import gx_fact, gx_person
 
 
 def test_parents_of_focus_have_their_own_parents_loaded():
@@ -176,7 +176,7 @@ def test_marriage_lead_per_spouse():
     c.marry("DEMO-001", "SP-2", gx_fact("Marriage", "1830", "+1830", "Campanha"))
     r = run_audit(c, "DEMO-001", Options(hints=False), log=lambda *_: None)
     titles = [l.title for l in r.leads if l.person_id == "DEMO-001" and "marriage" in l.title]
-    assert any("Joana Rosa" in t for t in titles) and any("Ana Inácia" in t for t in titles)
+    assert any("Joana Rosa" in t for t in titles) and any("Gertrudes Inácia" in t for t in titles)
     sp2 = [l for l in r.leads if l.person_id == "SP-2" and "marriage" in l.title][0]
     assert "1827" in " ".join(u for _, u in sp2.links)     # her own marriage year (1830 - 3)
 
@@ -184,6 +184,7 @@ def test_marriage_lead_per_spouse():
 def test_record_of_namesake_son_is_about_the_son():
     """Baptism of Domingos Jr. names his father Domingos Pereira: still about the son."""
     from fsaudit.audit import run_audit as ra
+
     from .fake import FakeClient, persona
     c = FakeClient()
     c.add(gx_person("SON", "Domingos Pereira", "Male", [gx_fact("Birth", "1800", "+1800")]))

@@ -5,10 +5,11 @@ import argparse
 import getpass
 import sys
 import webbrowser
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
 
+from . import export
 from .audit import Options, run_audit
 from .client import AuthError, FamilySearchClient, load_token
 from .model import PersonNotFound
@@ -17,7 +18,7 @@ from .report import write_family_page, write_reports, write_tree_reports
 from .tree import Stopped, TreeOptions, run_tree_audit
 
 
-def make_logger(log_file: Optional[Path] = None) -> Callable[[str], None]:
+def make_logger(log_file: Path | None = None) -> Callable[[str], None]:
     """Timestamped progress lines on the console (and in a log file, if given), flushed at
     once so a long run never looks stuck."""
     fh = None
@@ -37,7 +38,7 @@ def make_logger(log_file: Optional[Path] = None) -> Callable[[str], None]:
     return log
 
 
-def ask_token() -> Optional[str]:
+def ask_token() -> str | None:
     """Ask for a fresh token when the old one expires mid-run (interactive terminals only)."""
     if not sys.stdin or not sys.stdin.isatty():
         return None
@@ -86,6 +87,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--offline", action="store_true", help="use only the cache (no network)")
     ap.add_argument("--delay", type=float, default=0.4, help="seconds between API calls")
     ap.add_argument("--open", action="store_true", help="open the HTML report when done")
+    ap.add_argument("--export-site", metavar="FILE",
+                    help="also write scores, problems and leads as JSON for a family-history site "
+                         "(contains real names: keep it out of git)")
     a = ap.parse_args(argv)
     if (a.from_gen != 1 or a.to_gen is not None or a.resume) and not a.tree:
         a.tree = True          # choosing generations only makes sense for a tree run
@@ -95,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--to-gen must be at least --from-gen")
     for stream in (sys.stdout, sys.stderr):   # Windows consoles and accented names
         try:
-            stream.reconfigure(errors="replace")
+            stream.reconfigure(errors="replace")  # type: ignore[union-attr]
         except Exception:
             pass
 
@@ -132,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
         print(str(e), file=sys.stderr)
         return 4
     html_p, md_p = write_reports(res, out)
+    if a.export_site:
+        log(f"Site export: {export.write(export.from_result(res), a.export_site).resolve()}")
     print(f"\nFamily score {res.family_score}/10 · {sum(i.severity == 'error' for i in res.issues)} "
           f"problems · {len(res.leads)} leads")
     print(f"Report: {html_p.resolve()}\nMarkdown: {md_p.resolve()}")
@@ -141,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def _resume_command(argv: Optional[list[str]]) -> str:
+def _resume_command(argv: list[str] | None) -> str:
     """The same command line plus --resume, without the token (never print secrets)."""
     args = list(sys.argv[1:] if argv is None else argv)
     clean, skip = [], False
@@ -181,6 +187,9 @@ def _run_tree(a, client, pid: str, opt: Options, out: Path, log, argv) -> int:
         log(f"{len(tr.failed)} ancestors failed; rerun with --resume to retry them:")
         for k, v in tr.failed.items():
             log(f"    {k}: {v}")
+    if a.export_site and tr.summaries:
+        log(f"Site export: {export.write(export.from_tree(tr), a.export_site).resolve()} "
+            f"({len(tr.summaries)} ancestors)")
     if "html" in index:
         log(f"Tree report: {index['html'].resolve()}")
         log(f"Markdown:    {index['md'].resolve()}")

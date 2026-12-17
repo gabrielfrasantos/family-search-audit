@@ -15,7 +15,7 @@ generation (see [Whole tree](#whole-ancestor-tree)). It produces a readable HTML
   dates and parents with the tree; flags records that seem to belong to someone else and the
   same record attached to two relatives
 - **Name variants**: understands parish-clerk abbreviations and old spelling
-  (`Bento Ferra Moreyra` = Bento Ferreira Moreira, `Anna Inca` = Gertrudes Ignacia,
+  (`Bento Ferra Moreyra` = Bento Ferreira Moreira, `Gertes Inca` = Gertrudes Ignacia,
   Souza/Sousa, Conceiçam/Conceição, Thereza/Teresa) and flags single-name entries
 - **Research leads**: what is missing (baptism, marriage, death, proof of parents) with
   ready-made FamilySearch searches using those name variants, plus Full-Text search links
@@ -35,7 +35,7 @@ cd family-search-audit
 python -m venv .venv
 .venv\Scripts\activate          # Windows
 # source .venv/bin/activate     # macOS/Linux
-pip install -r requirements.txt
+pip install -e .
 ```
 
 ### OCR (optional)
@@ -46,8 +46,8 @@ pip install -r requirements.txt
      `C:\Program Files\Tesseract-OCR` to your PATH.
    - macOS: `brew install tesseract tesseract-lang`
    - Linux: `sudo apt install tesseract-ocr tesseract-ocr-por`
-2. `pip install -r requirements-ocr.txt`
-3. Optional second engine, heavier (≈1 GB, uses PyTorch): `pip install easyocr`, then
+2. `pip install -e ".[ocr]"`
+3. Optional second engine, heavier (≈1 GB, uses PyTorch): `pip install -e ".[easyocr]"`, then
    `--ocr-engine easyocr`.
 
 Each page is read once: the words found are saved next to the image in `reports/images/`, so a
@@ -107,6 +107,7 @@ python -m fsaudit DEMO-001 --ocr --ocr-max 10 --open
 | `--tree` | audit the whole ancestor tree (see below) |
 | `--from-gen N` / `--to-gen M` | generations to audit in a tree run |
 | `--resume` | continue a stopped tree run |
+| `--export-site FILE` | also write scores, problems and leads as JSON for a family-history site (see below) |
 
 Output: `reports/audit_<ID>_<date>.html` (main report), a Markdown copy, and the downloaded
 images in `reports/images/`. API answers are cached in `.fscache/` for 24 hours.
@@ -156,9 +157,10 @@ Output, split by generation so that large trees stay readable:
   Routine "no sources / unsourced fact" checks are counted, not listed.
 - `reports/tree_<ID>/family_<PID>.html` — the full family audit of each ancestor.
 
-**Line confidence** multiplies the parent–child links from you up to the ancestor: a record
-naming the parents counts 95%, parents linked without such a record 60%, only trees or
-compilations 30%. One weak link weakens every generation above it, so a famous medieval
+**Line confidence** multiplies the parent–child links from you up to the ancestor, one parent
+at a time: a record naming that parent counts 95%, a parent linked without such a record 60%,
+and 30% when the child has no primary record at all. A baptism that names only the mother
+proves the mother's line, not the father's. One weak link weakens every generation above it, so a famous medieval
 pedigree reached through an undocumented 17th-century link shows a low line confidence no
 matter how many compilations describe it.
 
@@ -241,10 +243,13 @@ for 24 hours, so a rerun the same day is much faster.
 
 | Part | Points |
 |---|---|
-| **Document** | 4 = two or more primary records, one with the person as main person · 3 = two or more records in other roles (parent, spouse…), or one as main person + another source · 2 = one primary record · 1 = only trees/compilations/citations · 0 = nothing |
+| **Document** | 4 = two or more primary records, one with the person as main person · 3 = two or more records in other roles (parent, spouse…), or one as main person + another source · 2 = one primary record · 1 = only trees/compilations/citations · 0 = nothing. An index entry and the image of the same page count once; an indexed record FamilySearch would not show (restricted) still counts, but its names cannot be checked, so it never proves a parent link and is listed as "record unread" |
 | **Consistency** | starts at 4, minus a penalty per *kind* of problem (counted once): impossible ages −2, record of another person −2, siblings married −2, date conflict with a record −1, unsourced birth/death −0.5 each … It only counts in full when there is evidence: ×0.5 with Document 1, ×0.25 with Document 0 |
-| **Parent link** | 2 = a record names the tree parents (the person's own baptism/marriage, or their baptism attached to one of the parents) · 1 = parents linked without proof (0.5 without any primary record) · 0 = no parents |
+| **Parent link** | 2 = a record names every tree parent (the person's own baptism/marriage, or their baptism attached to a parent) · 1.5 = a record names only some of them · 1 = parents linked without proof (0.5 without any primary record) · 0 = no parents. Each parent is checked separately against the record's names |
 | **Ceiling** | Document 0–1 can never be above Hypothesis (4.9); Document 2 can never be Proven (8.9) |
+
+Scores are rounded half up to one decimal, and the result does not depend on the order in which
+FamilySearch returns sources or relatives.
 
 9–10 Proven · 7–8.9 Probable (strong) · 5–6.9 Probable · 3–4.9 Hypothesis · <3 Weak.
 Only archive series count as primary records (church, civil, notarial, census, court,
@@ -259,18 +264,58 @@ quoted nicknames are ignored; before 1550, when surnames were not fixed, a recor
 the given name alone.
 
 Dates are compared at their own precision: a birth recorded as "1692" covers the whole year,
-"about 1800" covers 1798–1802, and a rule fires only if it is broken for every reading.
+"about 1800" covers 1798–1802, "between 1720 and 1730" covers the whole range, and a rule
+fires only if it is broken for every reading.
 Family score = weighted mean (focus ×3, parents and spouses ×2, children ×1).
 
 ## 5. Name variants
 
 `fsaudit/names.py` holds the abbreviation table (`ABBREV`) and spelling rules (`canon`).
-Add the abbreviations you meet in your parishes there; the tests show the expected behaviour:
+Add the abbreviations you meet in your parishes there; `tests/test_audit.py` shows the
+expected behaviour.
+
+## 6. Export for a family-history site
+
+`--export-site audit.json` writes one JSON file keyed by FamilySearch ID with, per person, the
+score and its parts, the line confidence (tree runs), the problems and the top research leads.
+A site such as [genealogy-site-engine](https://github.com/gabrielfrasantos/genealogy-site-engine)
+can show them next to each ancestor. The format is described in `fsaudit/export.py`.
 
 ```bash
-pip install pytest
-python -m pytest -q
+python -m fsaudit DEMO-001 --tree --export-site ../my-site/audit.json
+python -m fsaudit DEMO-001 --tree --resume --offline --export-site audit.json   # again, from a finished run
 ```
+
+The file contains real names: keep it out of any public repository.
+
+## 7. Development
+
+```bash
+pip install -e ".[dev,ocr]"
+git config core.hooksPath .githooks      # once per clone: the real-data guard runs before each commit
+python -m pytest -q
+ruff check .
+mypy
+```
+
+**This repository is public and holds no real family data.** Tests and examples use invented
+people (Bento Ferreira Moreira, Clara Ventura and relatives) and IDs with fictional prefixes
+(`DEMO-001`, `XXXX-001`, `DMRC-0001`…). The pre-commit hook (`scripts/check_real_data.py`) blocks
+real-looking FamilySearch IDs, tokens, the cache and report folders, and the names of everyone in
+your local `.fscache/` and `reports/`. To also block the people of another project (a family
+site's `data.json`), list those files in a git-ignored `.realdata-sources`, one glob per line.
+Never bypass it with `--no-verify`; replace the data with invented data instead. CI runs the
+same check on every push (IDs, tokens and paths; it has no names to compare against).
+
+| Test file | What it covers |
+|---|---|
+| `test_scoring.py` | the score rules, bounds, rounding, order independence (property tests) |
+| `test_audit.py` | names and variants, checks and leads on the invented family in `fake.py` |
+| `test_dates.py`, `test_wording.py` | date precision and ranges, age wording |
+| `test_regressions_*.py` | cases met in real tree reviews, rebuilt with invented people |
+| `test_tree.py`, `test_export.py` | whole-tree runs, line confidence, the site export |
+| `test_client.py`, `test_ocr.py` | API client (cache, retries, auth), OCR pipeline |
+| `test_realdata_guard.py` | the real-data guard |
 
 ## Limits
 

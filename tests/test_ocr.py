@@ -9,7 +9,7 @@ from fsaudit import ocr
 from .fake import FakeClient
 
 PIL = pytest.importorskip("PIL")
-from PIL import Image, ImageDraw, ImageFont  # noqa: E402
+from PIL import Image, ImageDraw, ImageFont
 
 TEXT = [
     "Aos vinte e seis de Setembro de mil oitocentos e dois anos na capela",
@@ -36,9 +36,8 @@ def _deepzoom(client: FakeClient, ark: str, img: Image.Image, ts=256, ov=1):
     W, H = img.size
     max_level = math.ceil(math.log2(max(W, H)))
     client.texts[f"{ark}/image.xml"] = (
-        '<?xml version="1.0"?><Image TileSize="%d" Overlap="%d" Format="png" '
-        'xmlns="http://schemas.microsoft.com/deepzoom/2009"><Size Width="%d" Height="%d"/></Image>'
-        % (ts, ov, W, H))
+        f'<?xml version="1.0"?><Image TileSize="{ts}" Overlap="{ov}" Format="png" '
+        f'xmlns="http://schemas.microsoft.com/deepzoom/2009"><Size Width="{W}" Height="{H}"/></Image>')
     for c in range(math.ceil(W / ts)):
         for r in range(math.ceil(H / ts)):
             box = (c * ts - (ov if c else 0), r * ts - (ov if r else 0),

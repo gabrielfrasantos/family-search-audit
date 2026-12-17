@@ -8,7 +8,6 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Optional
 
 MONTHS = {
     # Portuguese
@@ -40,11 +39,14 @@ def _strip(s: str) -> str:
 @dataclass(frozen=True)
 class FuzzyDate:
     year: int
-    month: Optional[int] = None
-    day: Optional[int] = None
+    month: int | None = None
+    day: int | None = None
     approx: bool = False
     qualifier: str = ""  # "", "before", "after", "range"
     text: str = ""
+    # for qualifier "range": the earliest and latest decimal year the range covers
+    range_lo: float | None = None
+    range_hi: float | None = None
 
     @property
     def exact(self) -> bool:
@@ -75,7 +77,7 @@ class FuzzyDate:
 _FORMAL_RE = re.compile(r"^(A)?([+-]\d{4})(?:-(\d{2}))?(?:-(\d{2}))?")
 
 
-def parse_formal(formal: str, text: str = "") -> Optional[FuzzyDate]:
+def parse_formal(formal: str, text: str = "") -> FuzzyDate | None:
     """GEDCOM X formal date: +1802-09-26, A+1800, +1795/+1800, /+1800, +1800/."""
     if not formal:
         return None
@@ -85,8 +87,12 @@ def parse_formal(formal: str, text: str = "") -> Optional[FuzzyDate]:
         a = parse_formal(left, text) if left else None
         b = parse_formal(right, text) if right else None
         if a and b:
+            if b.year < a.year:
+                a, b = b, a
+            lo, hi = bounds(a)[0], bounds(b)[1]
             mid = (a.year + b.year) // 2
-            return FuzzyDate(mid, approx=True, qualifier="range", text=text or f)
+            return FuzzyDate(mid, approx=True, qualifier="range", text=text or f,
+                             range_lo=lo, range_hi=hi)
         if b and not a:
             return FuzzyDate(b.year, b.month, b.day, approx=True, qualifier="before", text=text or f)
         if a and not b:
@@ -104,7 +110,7 @@ def parse_formal(formal: str, text: str = "") -> Optional[FuzzyDate]:
 _YEAR_RE = re.compile(r"\b(1[0-9]{3}|20[0-9]{2})\b")
 
 
-def parse_text(text: str) -> Optional[FuzzyDate]:
+def parse_text(text: str) -> FuzzyDate | None:
     """Free text: '26 de setembro de 1802', '9 Mar 1808', 'about 1800', 'antes de 1700'."""
     if not text:
         return None
@@ -144,7 +150,7 @@ def parse_text(text: str) -> Optional[FuzzyDate]:
     return FuzzyDate(year, month, day, approx=approx, qualifier=qualifier, text=text.strip())
 
 
-def parse_gx_date(date: Optional[dict]) -> Optional[FuzzyDate]:
+def parse_gx_date(date: dict | None) -> FuzzyDate | None:
     """Parse a GEDCOM X date object {'original':..., 'formal':...}."""
     if not date:
         return None
@@ -166,6 +172,8 @@ def bounds(d: FuzzyDate) -> tuple[float, float]:
     '1692' covers the whole year (1692.0-1693.0), so a baptism on 1 April 1692 is NOT
     before a birth recorded only as '1692'.
     """
+    if d.qualifier == "range" and d.range_lo is not None and d.range_hi is not None:
+        return d.range_lo, d.range_hi     # "between 1700 and 1750" covers all of it
     if d.day and d.month:
         lo = d.year + (d.month - 1) / 12 + (d.day - 1) / 365
         hi = lo + 1 / 365

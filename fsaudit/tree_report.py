@@ -8,8 +8,10 @@ Output:
 
 Line confidence ("chain") multiplies the strength of each parent–child link from the
 start person up to the ancestor. A link is as strong as the evidence that the child's
-parents are who the tree says: a record naming them (0.95), parents linked with other
-documents but no record naming them (0.6), or nothing but trees/compilations (0.3).
+parent is who the tree says, judged per parent: a primary record naming that parent (0.95),
+the child documented by records that do not name that parent (0.6), or nothing but
+trees/compilations (0.3). A baptism naming only the mother strengthens the mother's line,
+not the father's.
 Every generation above an undocumented link inherits its uncertainty, however famous.
 """
 from __future__ import annotations
@@ -20,16 +22,24 @@ from html import escape
 from pathlib import Path
 
 from .report import CSS, SEV_LABEL, _a, _cls
+from .scoring import LINK_DOCUMENTED, LINK_NAMED, LINK_UNDOCUMENTED
 
-LINK_P = {2.0: 0.95, 1.0: 0.6, 0.5: 0.3}
+LINK_P = {2.0: LINK_NAMED, 1.5: LINK_DOCUMENTED, 1.0: LINK_DOCUMENTED, 0.5: LINK_UNDOCUMENTED}
 QUIET_CODES = {"no-sources", "facts-unsourced", "name-variant"}   # counted, not listed
 DOCUMENTED = 0.5
 
 
-def _link_p(summary: dict | None) -> float | None:
+def _link_p(summary: dict | None, parent_id: str = "") -> float | None:
+    """Strength of the link from an audited child to one of its parents."""
     if not summary or not summary.get("score"):
         return None
-    return LINK_P.get(float(summary["score"]["link"]), 0.3)
+    sc = summary["score"]
+    if "parents_named" in sc and parent_id:
+        if parent_id in sc["parents_named"]:
+            return LINK_NAMED
+        return LINK_DOCUMENTED if float(sc.get("document", 0)) >= 2 else LINK_UNDOCUMENTED
+    # summaries written before per-parent links (resumed runs): the child's overall link
+    return LINK_P.get(float(sc["link"]), 0.3)
 
 
 def compute_chains(tr) -> tuple[dict[str, float], dict[str, list[str]]]:
@@ -46,7 +56,7 @@ def compute_chains(tr) -> tuple[dict[str, float], dict[str, list[str]]]:
         if n in memo:
             return memo[n]
         child = n // 2
-        p = _link_p(S.get(by_num.get(child, "")))
+        p = _link_p(S.get(by_num.get(child, "")), by_num.get(n, ""))
         if p is None:          # child not audited (e.g. generations below --from-gen)
             p = 1.0
             assumed.add(child)
@@ -59,7 +69,8 @@ def compute_chains(tr) -> tuple[dict[str, float], dict[str, list[str]]]:
         best[a.id] = max(vals)
     notes = defaultdict(list)
     if assumed:
-        notes["_"].append(f"Links from {len(assumed)} {'person' if len(assumed) == 1 else 'people'} who were not audited (generations "
+        who = "person" if len(assumed) == 1 else "people"
+        notes["_"].append(f"Links from {len(assumed)} {who} who were not audited (generations "
                           "below the chosen range) are assumed to be correct.")
     return best, notes
 
@@ -171,8 +182,9 @@ def render_index_html(tr, issues, chains, notes) -> str:
     h.append("""<h2>How to read this</h2><ul class='muted'>
 <li><b>Score</b> (0–10) = Document (0–4) + Consistency (0–4) + Parent link (0–2), per person.</li>
 <li><b>Line confidence</b> multiplies the parent–child links from you up to the ancestor:
-record naming the parents 95%, parents linked without such a record 60%, only trees or
-compilations 30%. One weak link weakens every generation above it.</li>
+each parent is counted on its own: a record naming that parent 95%, a parent linked without
+such a record 60% (30% when the child has no primary record at all). One weak link weakens
+every generation above it.</li>
 <li><b>Medieval</b> generations (median birth before 1550) mostly come from compilations and
 other people's trees; their findings are listed but rarely worth fixing before the
 documented generations.</li></ul>""")

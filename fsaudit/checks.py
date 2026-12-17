@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Optional
 
 from . import names as nm
 from .dates import FuzzyDate, bounds, span, years_between
-from .model import BIRTH_TYPES, DEATH_TYPES, Family, Fact, Person, SourceRef
+from .model import BIRTH_TYPES, DEATH_TYPES, Fact, Family, Person, SourceRef
 
 SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
 
@@ -30,32 +29,37 @@ class Issue:
 class SourceEval:
     source: SourceRef
     role: str = ""                 # principal | parent | spouse | parent-of-spouse | other | -
-    match: Optional[nm.NameMatch] = None
+    match: nm.NameMatch | None = None
     matched_name: str = ""
     event: str = ""
-    names_parents: bool = False    # record names this person's tree parents
+    parents_named: set = field(default_factory=set)   # tree parent ids this record names
     supports_child: str = ""       # tree child id whose parentage this record documents
     supports_spouse: bool = False
     covers: set = field(default_factory=set)   # 'Birth', 'Death', 'Marriage'
     notes: list[str] = field(default_factory=list)
 
     @property
+    def names_parents(self) -> bool:
+        """The record names at least one of this person's tree parents."""
+        return bool(self.parents_named)
+
+    @property
     def is_primary(self) -> bool:
-        return self.source.kind in ("record", "image")
+        return self.source.kind in ("record", "image", "unread")
 
     @property
     def is_about_person(self) -> bool:
         return self.match is not None and self.match.ok
 
 
-def _soft(sev: str, *dates: Optional[FuzzyDate]) -> str:
+def _soft(sev: str, *dates: FuzzyDate | None) -> str:
     """Downgrade an error to a warning when one of the dates is only approximate."""
     if sev == "error" and any(d is not None and not d.exact for d in dates):
         return "warning"
     return sev
 
 
-def _age(birth: Optional[FuzzyDate], at: Optional[FuzzyDate]) -> Optional[float]:
+def _age(birth: FuzzyDate | None, at: FuzzyDate | None) -> float | None:
     if not birth or not at:
         return None
     if birth.qualifier in ("before", "after") or at.qualifier in ("before", "after"):
@@ -98,10 +102,10 @@ def check_family(fam: Family) -> list[Issue]:
     # 2. parent ages and posthumous births (every parent-child pair in scope)
     pairs = set()
     upward = [(x, fam.parents_of.get(x, [])) for x in [fam.focus.id] + fam.parents + fam.spouses]
-    for child, ps in fam.children + fam.siblings + upward:
-        for par in ps:
-            if par in P and child in P:
-                pairs.add((par, child))
+    for kid, ps in fam.children + fam.siblings + upward:
+        for par_ in ps:
+            if par_ in P and kid in P:
+                pairs.add((par_, kid))
     for par_id, child_id in sorted(pairs):
         par, child = P[par_id], P[child_id]
         cb = child.birth
@@ -144,18 +148,18 @@ def check_family(fam: Family) -> list[Issue]:
     for c in fam.couples:
         m = c.marriage.date if c.marriage else None
         for who in (fam.focus.id, c.spouse_id):
-            p = P.get(who)
-            if not p or not m:
+            who_p = P.get(who)
+            if not who_p or not m:
                 continue
-            if p.birth:
-                _, amax = span(p.birth, m)
+            if who_p.birth:
+                _, amax = span(who_p.birth, m)
                 if amax < 12:
-                    issues.append(Issue(_soft("error", p.birth, m), "married-too-young", who,
+                    issues.append(Issue(_soft("error", who_p.birth, m), "married-too-young", who,
                                         f"Would be at most {fmt(amax)} old at marriage ({m}).", penalty=2))
                 elif amax < 14:
                     issues.append(Issue("warning", "married-young", who,
                                         f"At most {fmt(amax)} old at marriage ({m}).", penalty=0.5))
-            if p.death and span(p.death, m)[0] > 0.05:
+            if who_p.death and span(who_p.death, m)[0] > 0.05:
                 issues.append(Issue(_soft("error", p.death, m), "married-after-death", who,
                                     f"Marriage ({m}) after death ({p.death}).", penalty=2))
         sp = P.get(c.spouse_id)
@@ -190,34 +194,34 @@ def check_family(fam: Family) -> list[Issue]:
                                 f"{P[c.spouse_id].name} is listed as both spouse and sibling.",
                                 c.spouse_id, penalty=2))
         # spouse same name as a parent of the focus with same dates -> possible merge
-    for par in fam.parents:
-        if par in [x for x, _ in fam.children]:
+    for par_id in fam.parents:
+        if par_id in [x for x, _ in fam.children]:
             issues.append(Issue("error", "parent-is-child", fam.focus.id,
-                                f"{P[par].name} is both parent and child.", par, penalty=2))
+                                f"{P[par_id].name} is both parent and child.", par_id, penalty=2))
 
     # 5. sibling groups (children of the focus, and the focus' siblings)
     for group_name, group in (("children", [x for x, _ in fam.children]),
                               ("siblings", [fam.focus.id] + [x for x, _ in fam.siblings])):
         ppl = [P[x] for x in group if x in P]
-        for i, a in enumerate(ppl):
-            for b in ppl[i + 1:]:
-                same_given = nm.compare(a.name, b.name).level in ("exact", "variant")
-                if a.birth and b.birth:
-                    gap = abs(years_between(a.birth, b.birth))
+        for i, pa in enumerate(ppl):
+            for pb in ppl[i + 1:]:
+                same_given = nm.compare(pa.name, pb.name).level in ("exact", "variant")
+                if pa.birth and pb.birth:
+                    gap = abs(years_between(pa.birth, pb.birth))
                     if same_given and gap <= 2:
-                        issues.append(Issue("warning", "possible-duplicate", a.id,
-                                            f"{a.label} and {b.label} share a name and were born "
-                                            f"{gap:.1f} years apart: possible duplicate.", b.id, penalty=1))
-                    elif 2 / 365 < gap < 0.70 and a.birth.exact and b.birth.exact \
-                            and a.birth.day and b.birth.day:
-                        issues.append(Issue("warning", "births-too-close", a.id,
-                                            f"Born only {gap * 12:.0f} months from sibling {b.name}.",
-                                            b.id, penalty=0.5))
-                elif same_given and a.name == b.name:
-                    issues.append(Issue("info", "same-name-siblings", a.id,
-                                        f"Two {group_name} named '{a.name}' without dates to tell "
-                                        "them apart (may be a duplicate, or a child named after a "
-                                        "sibling who died).", b.id))
+                        issues.append(Issue("warning", "possible-duplicate", pa.id,
+                                            f"{pa.label} and {pb.label} share pa name and were born "
+                                            f"{gap:.1f} years apart: possible duplicate.", pb.id, penalty=1))
+                    elif 2 / 365 < gap < 0.70 and pa.birth.exact and pb.birth.exact \
+                            and pa.birth.day and pb.birth.day:
+                        issues.append(Issue("warning", "births-too-close", pa.id,
+                                            f"Born only {gap * 12:.0f} months from sibling {pb.name}.",
+                                            pb.id, penalty=0.5))
+                elif same_given and pa.name == pb.name:
+                    issues.append(Issue("info", "same-name-siblings", pa.id,
+                                        f"Two {group_name} named '{pa.name}' without dates to tell "
+                                        "them apart (may be pa duplicate, or pa child named after pa "
+                                        "sibling who died).", pb.id))
     return issues
 
 
@@ -227,6 +231,17 @@ def _tree_names(fam: Family, ids: list[str]) -> list[str]:
     for i in ids:
         if i in fam.people:
             out.extend(fam.people[i].names)
+    return out
+
+
+def _named_parents(fam: Family, tree_parents: list[str], rec_names: list[str]) -> set[str]:
+    """Tree parent ids that one of the record's parent names matches (each checked on its own:
+    a baptism naming only the mother documents the mother, not the father)."""
+    out = set()
+    for pid in tree_parents:
+        if pid in fam.people and any(n.strip() and nm.best_match(n, fam.people[pid].names).ok
+                                     for n in rec_names):
+            out.add(pid)
     return out
 
 
@@ -251,6 +266,15 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
             elif t in ("Marriage", "Couple"):
                 ev.covers.add("Marriage")
         pr = s.persona
+        if pr is None and s.kind == "unread":
+            ev.role = "-"
+            ev.notes.append("indexed record could not be read (restricted or removed)")
+            issues.append(Issue("info", "record-unread", person.id,
+                                f"Attached record '{s.title[:70] or s.persona_ark}' could not be read "
+                                "(restricted or no longer available). It is counted as an attached "
+                                "record but its names and dates were not checked."))
+            evals.append(ev)
+            continue
         if pr is None:
             ev.role = "-"
             sp_names = [n for x in spouse_ids if x in fam.people for n in fam.people[x].names]
@@ -377,7 +401,7 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
             ev.notes.append(f"index date disagrees with the source title ({wrong_time})")
             wrong_time = ""
         if wrong_time:
-            ev.match = nm.NameMatch(best.score, "mismatch", "name fits, dates do not")
+            ev.match = nm.NameMatch(best.score if best else 0.0, "mismatch", "name fits, dates do not")
             ev.matched_name, ev.role = pr.names.get(best_id, ""), "?"
             issues.append(Issue("error", "source-wrong-time", person.id,
                                 f"Attached record '{pr.principal_name or s.title[:50]}' "
@@ -453,7 +477,7 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
                 tp = _tree_names(fam, tree_parents)
                 hits = [n for n in rec_par if n.strip() and tp and nm.best_match(n, tp).ok]
                 if hits:
-                    ev.names_parents = True
+                    ev.parents_named = _named_parents(fam, tree_parents, rec_par)
                 elif tp and not complete:
                     ev.notes.append("parents only partly indexed: "
                                     + ", ".join(n.strip() or "(blank)" for n in rec_par))
@@ -505,7 +529,7 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
             rec_par = pr.parents_names(best_id)
             tp = _tree_names(fam, tree_parents)
             if rec_par and tp and any(nm.best_match(n, tp).ok for n in rec_par):
-                ev.names_parents = True
+                ev.parents_named = _named_parents(fam, tree_parents, rec_par)
         evals.append(ev)
     return evals, issues
 
@@ -645,12 +669,17 @@ def cross_person_checks(fam: Family, evals: dict[str, list[SourceEval]]) -> list
             if ev.role == "principal" and ev.source.persona_ark:
                 principal_by_ark.setdefault(ev.source.persona_ark, []).append(pid)
     for ark, pids in principal_by_ark.items():
-        if len(set(pids)) > 1:
+        pids = list(dict.fromkeys(pids))
+        if len(pids) > 1:
             names = ", ".join(fam.people[p].name for p in pids)
-            issues.append(Issue("error", "same-record-several-people", pids[0],
-                                f"Record {ark} is attached as the main person to several "
-                                f"relatives ({names}). It can only be about one of them.",
-                                pids[1], penalty=2))
+            # Which of them is wrong cannot be told here: each one carries the problem (and
+            # half the penalty), so the result does not depend on the order people were read.
+            for pid in pids:
+                others = [x for x in pids if x != pid]
+                issues.append(Issue("error", "same-record-several-people", pid,
+                                    f"Record {ark} is attached as the main person to several "
+                                    f"relatives ({names}). It can only be about one of them.",
+                                    others[0], penalty=1))
     return issues
 
 
@@ -730,7 +759,7 @@ def _outside_lifetime(person: Person, pr, role: str) -> str:
         m = _RANGE.search(pr.collection or "")
         if m and (d or b):
             first = int(m.group(1))
-            last_alive = d.year if d else b.year + 100
+            last_alive = d.year if d else (b.year + 100 if b else first)
             if first > last_alive + 150:
                 return f"the collection starts in {first}, {first - last_alive} years after their lifetime"
         return ""
@@ -789,7 +818,7 @@ def _outside_lifetime(person: Person, pr, role: str) -> str:
     return ""
 
 
-def _tree_fact_for(person: Person, rec_fact: Fact) -> Optional[Fact]:
+def _tree_fact_for(person: Person, rec_fact: Fact) -> Fact | None:
     if rec_fact.type in BIRTH_TYPES:
         return person.fact(rec_fact.type) or person.fact(*BIRTH_TYPES)
     if rec_fact.type in DEATH_TYPES:

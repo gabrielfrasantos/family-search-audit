@@ -25,7 +25,7 @@ def gx_person(pid: str, name: str, gender: str, facts=(), alt_names=(), living=F
 
 
 def persona(principal: tuple, others=(), rels=(), collection="Brasil, Minas Gerais, Registros da Igreja Católica, 1706-2018",
-            image_ark="3:1:DMBB-0608-6ADA") -> dict:
+            image_ark="3:1:DMIM-TEST-IMG1") -> dict:
     """principal = (local_id, name, gender, [facts]); others = [(local_id, name, gender)];
     rels = [("ParentChild", parent, child) | ("Couple", a, b)]"""
     lid, name, g, facts = principal

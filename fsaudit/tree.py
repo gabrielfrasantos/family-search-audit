@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
 
 from .audit import AuditResult, Options, run_audit
 from .client import AuthError
@@ -41,7 +41,7 @@ class Ancestor:
 @dataclass
 class TreeOptions:
     from_gen: int = 1
-    to_gen: Optional[int] = None      # None = until the end of the known tree
+    to_gen: int | None = None      # None = until the end of the known tree
     resume: bool = False
 
 
@@ -49,7 +49,7 @@ class TreeOptions:
 class TreeResult:
     start_id: str
     from_gen: int
-    to_gen: Optional[int]
+    to_gen: int | None
     ancestors: list[Ancestor]                       # every ancestor walked (all generations)
     summaries: dict[str, dict]                      # pid -> per-ancestor summary (audited ones)
     failed: dict[str, str]                          # pid -> error message
@@ -101,7 +101,7 @@ def choose_parents(client, child_id: str, log: Callable[[str], None] = print,
     return sets[0][1], note
 
 
-def walk_ancestors(client, start_id: str, to_gen: Optional[int] = None,
+def walk_ancestors(client, start_id: str, to_gen: int | None = None,
                    log: Callable[[str], None] = print) -> list[Ancestor]:
     """Breadth-first walk up the pedigree, following only the preferred parents.
     Each ancestor appears once, at the lowest generation it is reached; when the same
@@ -211,7 +211,8 @@ def summarize(res: AuditResult, anc: Ancestor, page: str) -> dict:
         "generation": anc.generation, "ahnen": anc.ahnen, "page": page,
         "score": None if sc is None else {
             "document": sc.document, "consistency": sc.consistency, "link": sc.link,
-            "total": sc.total, "label": sc.label, "reasons": sc.reasons},
+            "total": sc.total, "label": sc.label, "reasons": sc.reasons,
+            "parents": sc.parents, "parents_named": sc.parents_named},
         "family_score": res.family_score,
         "issues": [{"severity": i.severity, "code": i.code, "person_id": i.person_id,
                     "person_name": pname(i.person_id), "related_id": i.related_id,
@@ -235,9 +236,9 @@ def _fmt_secs(s: float) -> str:
 
 def run_tree_audit(client, start_id: str, opt: Options, topt: TreeOptions, out_dir: Path,
                    log: Callable[[str], None] = print,
-                   ask_token: Optional[Callable[[], Optional[str]]] = None,
-                   write_family_page: Optional[Callable[[AuditResult, Path], None]] = None,
-                   write_index: Optional[Callable[[TreeResult], None]] = None) -> TreeResult:
+                   ask_token: Callable[[], str | None] | None = None,
+                   write_family_page: Callable[[AuditResult, Path], None] | None = None,
+                   write_index: Callable[[TreeResult], None] | None = None) -> TreeResult:
     tree_dir = out_dir / f"tree_{start_id}"
     people_dir = tree_dir / "people"
     people_dir.mkdir(parents=True, exist_ok=True)
