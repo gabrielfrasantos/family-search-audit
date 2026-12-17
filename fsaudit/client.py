@@ -11,7 +11,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
@@ -30,7 +30,8 @@ class AuthError(RuntimeError):
 class FamilySearchClient:
     def __init__(self, token: str | None, cache_dir: str | Path = ".fscache",
                  delay: float = 0.4, offline: bool = False, max_age_hours: float = 24.0,
-                 refresh: bool = False, log: Callable[[str], None] = lambda _m: None):
+                 refresh: bool = False, log: Callable[[str], None] = lambda _m: None,
+                 refresh_ids: Iterable[str] = ()):
         self.token = (token or "").strip()
         self.cache = Path(cache_dir)
         self.cache.mkdir(parents=True, exist_ok=True)
@@ -40,6 +41,8 @@ class FamilySearchClient:
         # --refresh: ignore what was cached *before* this run, but still reuse answers
         # fetched during it (the same person is asked for several times in one audit).
         self.refresh = refresh
+        # --refresh-ids: fetch these people again (just edited), reuse the cache for the rest
+        self.refresh_ids = {i.strip().upper() for i in refresh_ids if i.strip()}
         self._written: set[Path] = set()
         self.log = log
         self.session = requests.Session()
@@ -57,12 +60,13 @@ class FamilySearchClient:
             self.session.cookies.set("fssessionid", self.token, domain=".familysearch.org")
 
     # -- low level -------------------------------------------------------------------
-    def _fresh(self, cp: Path) -> bool:
+    def _fresh(self, cp: Path, url: str = "") -> bool:
         if not cp.exists():
             return False
         if self.offline or cp in self._written:
             return True
-        if self.refresh:
+        if self.refresh or (url and any(f"/{i}/" in url + "/" or url.endswith(f"/{i}")
+                                        for i in self.refresh_ids)):
             return False
         return time.time() - cp.stat().st_mtime < self.max_age
 
@@ -123,7 +127,7 @@ class FamilySearchClient:
         """GET a JSON resource. Returns None for 204/404/403 (missing or restricted)."""
         url = path if path.startswith("http") else BASE + path
         cp = self._cache_path(url + accept)
-        if self._fresh(cp):
+        if self._fresh(cp, url):
             try:
                 data = json.loads(cp.read_text(encoding="utf-8"))
                 self.cache_hits += 1

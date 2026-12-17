@@ -12,7 +12,9 @@ ROLE_LABEL = {"focus": "Focus person", "parent": "Parent", "spouse": "Spouse", "
               "sibling": "Sibling", "grandparent": "Grandparent", "spouse-parent": "Spouse's parent"}
 SEV_LABEL = {"error": "Problem", "warning": "Check", "info": "Note"}
 KIND_LABEL = {"record": "Indexed record", "image": "Image (not indexed)", "tree": "Tree / compilation",
-              "record-citation": "Citation without record", "other": "Other"}
+              "record-citation": "Citation without record",
+              "cited-record": "Archive document (cited, not read)", "unread": "Indexed record (not readable)",
+              "other": "Other"}
 
 CSS = """
 :root{--ink:#1f2328;--muted:#656d76;--line:#d8dee4;--bg:#f6f8fa;--ok:#1a7f37;--warn:#9a6700;

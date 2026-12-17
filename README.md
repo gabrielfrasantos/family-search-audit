@@ -101,6 +101,8 @@ python -m fsaudit DEMO-001 --ocr --ocr-max 10 --open
 | `--no-hints` | skip FamilySearch record hints |
 | `--cache DIR` | API cache folder (default `.fscache/`) |
 | `--refresh` | ignore answers cached before this run and fetch everything again |
+| `--refresh-ids ID,ID` | fetch only these people again (e.g. just edited in FamilySearch); the cache serves the rest |
+| `--max-age HOURS` | reuse cached answers younger than this (default 24) |
 | `--offline` | use only cached answers (no network) |
 | `--delay S` | pause between API calls (default 0.4 s; be polite) |
 | `--open` | open the HTML report in your browser |
@@ -243,7 +245,7 @@ for 24 hours, so a rerun the same day is much faster.
 
 | Part | Points |
 |---|---|
-| **Document** | 4 = two or more primary records, one with the person as main person · 3 = two or more records in other roles (parent, spouse…), or one as main person + another source · 2 = one primary record · 1 = only trees/compilations/citations · 0 = nothing. An index entry and the image of the same page count once; an indexed record FamilySearch would not show (restricted) still counts, but its names cannot be checked, so it never proves a parent link and is listed as "record unread" |
+| **Document** | 4 = two or more primary records, one with the person as main person · 3 = two or more records in other roles (parent, spouse…), or one as main person + another source · 2 = one primary record · 1 = only trees/compilations/citations · 0 = nothing. An index entry and the image of the same page count once; an indexed record FamilySearch would not show (restricted) still counts, but its names cannot be checked, so it never proves a parent link and is listed as "record unread". An archive document cited by its exact place (volume/book and folio/page, in the title, citation, notes or the reason given when attaching it) counts as a primary source too, and also for a relative it names (full name, or a child's given name with its other parent); it is not read here, so it never proves a parent link |
 | **Consistency** | starts at 4, minus a penalty per *kind* of problem (counted once): impossible ages −2, record of another person −2, siblings married −2, date conflict with a record −1, unsourced birth/death −0.5 each … It only counts in full when there is evidence: ×0.5 with Document 1, ×0.25 with Document 0 |
 | **Parent link** | 2 = a record names every tree parent (the person's own baptism/marriage, or their baptism attached to a parent) · 1.5 = a record names only some of them · 1 = parents linked without proof (0.5 without any primary record) · 0 = no parents. Each parent is checked separately against the record's names |
 | **Ceiling** | Document 0–1 can never be above Hypothesis (4.9); Document 2 can never be Proven (8.9) |

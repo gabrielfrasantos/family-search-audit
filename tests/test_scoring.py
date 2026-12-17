@@ -374,7 +374,27 @@ def test_indexed_compilations_are_not_records(collection):
     ("Geboorteakte, gemeente Leiden", "record-citation"),
     ("Book: A história da família Ventura", "tree"),
     ("Personal notes", "other"),
+    ("Inventário de Rosa Quaresma, Arquivo Público, vol. 25 fls. 115", "cited-record"),
+    ("Livro 2 de batismos, folha 14, paróquia de Vila Serena", "cited-record"),
+    ("Genealogia paulistana, vol. 3, p. 112", "tree"),
 ])
 def test_unindexed_citations(citation, kind):
     from fsaudit.model import classify_source
     assert classify_source(SourceRef(id="x", citation=citation)) == kind
+
+
+def test_attach_reason_can_make_a_cited_record():
+    """The archive reference is often only in the reason typed when attaching the source."""
+    from fsaudit.model import classify_source
+    s = SourceRef(id="x", title="Inventário de Rosa Quaresma",
+                  reason="Arquivo Público, vol. 25 fls. 115; o viúvo declara os bens")
+    assert classify_source(s) == "cited-record"
+    assert classify_source(SourceRef(id="y", title="Inventário de Rosa Quaresma")) == "record-citation"
+
+
+def test_a_cited_record_is_primary_but_never_names_a_parent():
+    cited = SourceEval(source=SourceRef(id="INV", kind="cited-record"), role="named")
+    sc = score([cited, derived(1)])
+    assert sc.document == 2
+    assert "cited archive document" in " ".join(sc.reasons)
+    assert sc.link == 1.0 and not sc.parents_named   # documented, but no record read names a parent

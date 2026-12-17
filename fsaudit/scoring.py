@@ -7,7 +7,9 @@
                1 = only derived sources (trees, compilations, citations without record)
                0 = no sources
                Primary records are indexed archive entries about the person, archive images
-               attached to them, and indexed records that could not be opened (restricted).
+               attached to them, indexed records that could not be opened (restricted), and
+               archive documents cited by their exact place (volume and folio), including
+               those attached to a relative that name this person.
                Several sources pointing at the same indexed entry count once.
   Consistency  starts at 4; each KIND of problem costs its penalty once (ten records hit by
                the same index quirk are one problem, not ten). Consistency is only worth as
@@ -20,6 +22,8 @@
                0   = no parents in the tree
                A parent counts as named when one of the person's own primary records names
                them, or when that parent has a primary record documenting this child.
+               Only records read here can name a parent: a cited document or an unreadable
+               record counts as evidence, never as proof of a link.
   Ceiling      Document 0–1 cannot be above Hypothesis (4.9); Document 2 cannot be Proven (8.9).
 
 The score is a pure function of its inputs: the same evaluations and issues give the same
@@ -86,7 +90,7 @@ class PersonScore:
 def _document(evals: list[SourceEval]) -> tuple[float, str]:
     about = [e for e in evals if e.is_about_person and e.is_primary]
     principal = [e for e in about if e.role == "principal"]
-    unverified = [e for e in evals if e.source.kind in ("image", "unread")]
+    unverified = [e for e in evals if e.source.kind in ("image", "unread", "cited-record")]
     derived = [e for e in evals if e.source.kind in ("tree", "other", "record-citation")]
     # One entry counts once: an indexed record and the image of its page attached as a second
     # source are the same evidence. Two entries on one page (two baptisms) stay two.
@@ -102,6 +106,14 @@ def _document(evals: list[SourceEval]) -> tuple[float, str]:
         if img:
             pages.add(img)
     n = len(keys)
+    cited = len({e.source.id for e in evals if e.source.kind == "cited-record" and e not in about})
+    if cited:
+        s, why = _document_tier(n, principal, derived)
+        return s, f"{why} (incl. {cited} cited archive document{'s' if cited > 1 else ''}, not read)"
+    return _document_tier(n, principal, derived)
+
+
+def _document_tier(n: int, principal: list, derived: list) -> tuple[float, str]:
     if n >= 2 and principal:
         return 4.0, f"{n} primary records, {len(principal)} as main person"
     if n >= 2:

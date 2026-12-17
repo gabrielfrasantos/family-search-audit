@@ -84,6 +84,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-hints", action="store_true", help="skip FamilySearch record hints")
     ap.add_argument("--cache", default=".fscache", help="cache folder (default .fscache)")
     ap.add_argument("--refresh", action="store_true", help="ignore cached API answers")
+    ap.add_argument("--refresh-ids", default="", metavar="ID,ID",
+                    help="fetch these people again (e.g. just edited); the cache serves the rest")
+    ap.add_argument("--max-age", type=float, default=24.0, metavar="HOURS",
+                    help="reuse cached API answers younger than this (default 24)")
     ap.add_argument("--offline", action="store_true", help="use only the cache (no network)")
     ap.add_argument("--delay", type=float, default=0.4, help="seconds between API calls")
     ap.add_argument("--open", action="store_true", help="open the HTML report when done")
@@ -113,7 +117,8 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(a.out)
     log = make_logger(out / f"tree_{pid}" / "audit.log" if a.tree else None)
     client = FamilySearchClient(token or "offline", a.cache, delay=a.delay, offline=a.offline,
-                                refresh=a.refresh, log=log)
+                                refresh=a.refresh, log=log, max_age_hours=a.max_age,
+                                refresh_ids=a.refresh_ids.split(","))
     if a.ocr:
         eng = available_engines()
         log("OCR engines available: " + (", ".join(f"{k} ({v})" for k, v in eng.items()) or "none"))

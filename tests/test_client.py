@@ -108,3 +108,15 @@ def test_preferred_parents_from_location_header(tmp_path):
     assert "/users/U1/preferred-parent-relationships/FAKE-111" in calls[1]
     assert c.preferred_parents_rel("FAKE-111") == "FAKE-ABC" and len(calls) == 2   # cached
     assert c.preferred_parents_rel("FAKE-222") is None                              # none set
+
+
+def test_refresh_ids_fetches_only_those_people_again(tmp_path):
+    c, _ = make(tmp_path, [R(200, {"persons": [{"id": "A"}]}), R(200, {"persons": [{"id": "B"}]})])
+    c.person("A"), c.person("B")
+    c2 = FamilySearchClient("tok", tmp_path, delay=0, refresh_ids=["b", ""])
+    answers = [R(200, {"persons": [{"id": "B2"}]})]
+    seen = []
+    c2.session.get = lambda url, headers=None, timeout=None, **kw: (seen.append(url), answers.pop(0))[1]
+    assert c2.person("A")["persons"][0]["id"] == "A"         # cache
+    assert c2.person("B")["persons"][0]["id"] == "B2"        # fetched again
+    assert len(seen) == 1

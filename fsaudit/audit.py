@@ -13,6 +13,7 @@ from .checks import (
     cross_person_checks,
     evaluate_sources,
     missing_fact_sources,
+    sources_naming_relatives,
 )
 from .client import AuthError
 from .leads import Lead, build_leads, parse_hints
@@ -62,6 +63,8 @@ def run_audit(client, pid: str, opt: Options, log: Callable[[str], None] = print
         issues += iss
         issues += missing_fact_sources(fam.people[x], found)
     issues += cross_person_checks(fam, evals)
+    for x, extra in sources_naming_relatives(fam, evals).items():
+        evals[x] = evals[x] + extra
 
     # child id -> tree parents who carry a primary record documenting that child's parentage
     child_link_docs: dict[str, set[str]] = {}

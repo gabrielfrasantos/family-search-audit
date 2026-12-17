@@ -45,7 +45,7 @@ class SourceEval:
 
     @property
     def is_primary(self) -> bool:
-        return self.source.kind in ("record", "image", "unread")
+        return self.source.kind in ("record", "image", "unread", "cited-record")
 
     @property
     def is_about_person(self) -> bool:
@@ -278,7 +278,7 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
         if pr is None:
             ev.role = "-"
             sp_names = [n for x in spouse_ids if x in fam.people for n in fam.people[x].names]
-            other = _other_couple(person, f"{s.title} {s.notes}", sp_names)
+            other = _other_couple(person, f"{s.title} {s.notes} {s.reason}", sp_names)
             if other:
                 issues.append(Issue("warning", "source-other-couple", person.id,
                                     f"Source '{s.title[:70]}' names '{other[0]}' with '{other[1]}', "
@@ -681,6 +681,42 @@ def cross_person_checks(fam: Family, evals: dict[str, list[SourceEval]]) -> list
                                     f"relatives ({names}). It can only be about one of them.",
                                     others[0], penalty=1))
     return issues
+
+
+def sources_naming_relatives(fam: Family, evals: dict[str, list[SourceEval]]) -> dict[str, list[SourceEval]]:
+    """Archive documents attached to one person that name another scored person.
+
+    A widow's inventory attached only to her names her husband and lists the children: it is
+    evidence for them too. It counts for a person when its title, citation, notes or attach
+    reason give their full name; for a child of the person it is attached to, the given name
+    is enough when it also names the child's other tree parent. These documents were not read
+    here, so they never prove a parent link (see scoring)."""
+    out: dict[str, list[SourceEval]] = {}
+    for owner, lst in evals.items():
+        for e in lst:
+            s = e.source
+            if s.kind != "cited-record":
+                continue
+            tokens = f"{s.title} {s.citation} {s.notes} {s.reason}".split()
+            for x in evals:
+                if x == owner or x not in fam.people:
+                    continue
+                if any(o.source.id == s.id for o in evals[x] + out.get(x, [])):
+                    continue
+                px = fam.people[x]
+                named = any(nm.ocr_tokens_contain(n, tokens)[0] for n in px.names if n)
+                parents = fam.parents_of.get(x, [])
+                if not named and owner in parents and px.name.split():
+                    others = [fam.people[p] for p in parents if p != owner and p in fam.people]
+                    named = bool(others) and \
+                        nm.ocr_tokens_contain(px.name.split()[0], tokens)[0] and \
+                        all(any(nm.ocr_tokens_contain(n, tokens)[0] for n in o.names if n) for o in others)
+                if named:
+                    who = fam.people[owner].name if owner in fam.people else owner
+                    out.setdefault(x, []).append(SourceEval(
+                        source=s, role="named",
+                        notes=[f"attached to {who}; names this person"]))
+    return out
 
 
 def missing_fact_sources(person: Person, evals: list[SourceEval]) -> list[Issue]:

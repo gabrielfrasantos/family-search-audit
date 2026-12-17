@@ -265,3 +265,40 @@ def test_godparent_entry_is_a_note():
     r = run_audit(c, "DEMO-001", Options(hints=False), log=lambda *_: None)
     assert "source-as-godparent" in codes(r, "DEMO-001")
     assert "source-other-person" not in codes(r, "DEMO-001")
+
+
+# ---------------------------------------------------------------- cited documents on a relative
+INVENTORY = "Inventário de Rosa Quaresma, 1702"
+REASON = ("Arquivo Público, vol. 25 fls. 115. O viúvo Tomé Lima Prado declara os bens; "
+          "o auto arrola os filhos, entre eles Inês de 2 anos.")
+
+
+def _inventory_family(on=("WIFE",)):
+    from .fake import FakeClient
+    c = FakeClient()
+    c.add(gx_person("HUSB", "Tomé Lima Prado", "Male", [gx_fact("Birth", "1660", "+1660")]))
+    c.add(gx_person("WIFE", "Rosa Quaresma", "Female", [gx_fact("Death", "1702", "+1702")]))
+    c.add(gx_person("KID", "Inês Prado", "Female", [gx_fact("Birth", "1700", "+1700")]))
+    c.add(gx_person("KID2", "Bárbara Prado", "Female", [gx_fact("Birth", "1698", "+1698")]))
+    c.marry("HUSB", "WIFE")
+    c.child_of("KID", "HUSB", "WIFE")
+    c.child_of("KID2", "HUSB", "WIFE")
+    for pid in on:
+        c.source(pid, "INV", INVENTORY, reason=REASON)
+    return c
+
+
+def test_inventory_on_the_wife_counts_for_the_husband_and_the_named_child():
+    r = run_audit(_inventory_family(), "HUSB", Options(hints=False), log=lambda *_: None)
+    assert r.evals["WIFE"][0].source.kind == "cited-record"
+    assert r.scores["HUSB"].document == 2               # named by full name in the reason
+    assert r.scores["KID"].document == 2                # given name + other parent named
+    assert r.scores["KID2"].document == 0               # not listed: no evidence for her
+    assert r.scores["KID"].link < 2                     # a cited document never proves a link
+
+
+def test_inventory_attached_to_both_counts_once():
+    r = run_audit(_inventory_family(on=("WIFE", "HUSB")), "HUSB", Options(hints=False),
+                  log=lambda *_: None)
+    assert [e.source.id for e in r.evals["HUSB"]].count("INV") == 1
+    assert r.scores["HUSB"].document == 2

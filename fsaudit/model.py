@@ -154,7 +154,8 @@ class SourceRef:
     tags: list[str] = field(default_factory=list)
     persona: Persona | None = None
     notes: str = ""              # researcher's note text on the source
-    kind: str = "other"          # record | image | unread | tree | record-citation | other
+    reason: str = ""             # why it was attached ("reason" typed when attaching it)
+    kind: str = "other"          # record | image | unread | cited-record | tree | record-citation | other
 
     @property
     def image_ark(self) -> str:
@@ -211,6 +212,13 @@ RECORD_WORDS = ("church", "igreja", "catholic", "católica", "catolica", "catól
                 "defunç", "defunc", "sepultura", "enterro", "rol de", "lista nominativa")
 
 
+# An exact place in an archive: a volume or book number AND a folio or page number
+# ("SAESP vol. 25 fls. 115", "livro 3, fl. 12v", "maço 4, p. 7").
+ARCHIVE_REF = re.compile(
+    r"\b(?:vol(?:ume)?|v|livro|liv|lv|ma[cç]o|caixa|cx|c[oó]dice|tomo|book|bd|deel)\.?\s*[nº°o.]*\s*\d+"
+    r".{0,60}?\b(?:fls?|folhas?|f|folio|p|pp|pag|p[aá]gina|page|blz|seite)\.?\s*\d+",
+    re.IGNORECASE)
+
 # Archives whose online viewers show the original registers.
 ARCHIVE_HOSTS = ("culturacores.azores.gov.pt", "digitarq.", "tombo.pt", "pesquisa.auc.uc.pt",
                  "arquivos.pt", "adb.uminho.pt", "archeevo", "pares.mcu.es", "arquivonacional.gov.br",
@@ -219,6 +227,7 @@ ARCHIVE_HOSTS = ("culturacores.azores.gov.pt", "digitarq.", "tombo.pt", "pesquis
 
 def classify_source(s: SourceRef) -> str:
     """record = indexed archive entry · image = archive image without index ·
+    cited-record = citation of an archive document by its exact place (volume and folio) ·
     tree = compilation/derived · record-citation = citation of a record without a link ·
     other = anything else (notes, books, web pages)."""
     text = f"{s.title} {s.citation} {s.persona.collection if s.persona else ''}".lower()
@@ -236,6 +245,11 @@ def classify_source(s: SourceRef) -> str:
         title = (s.title or "").strip().lower()
         return "image" if not title or any(w in text for w in RECORD_WORDS) or \
             "batismo" in title or "óbito" in title else "other"
+    full = f"{text} {s.notes} {s.reason}".lower()
+    if any(w in full for w in RECORD_WORDS) and ARCHIVE_REF.search(full) and \
+            not any(w in full for w in TREE_WORDS):
+        # a document of the time, cited where it can be found: evidence, though not checked here
+        return "cited-record"
     if any(w in text for w in RECORD_WORDS):
         return "record-citation"
     return "other"
@@ -544,6 +558,7 @@ def load_sources(client, person: Person, read_personas: bool = True,
             citation=((d.get("citations") or [{}])[0].get("value", "")) or "",
             tags=[short_type(t.get("resource", "")) for t in ref.get("tags", []) or []],
             notes=" ".join(n.get("text", "") or "" for n in d.get("notes", []) or []),
+            reason=((ref.get("attribution") or {}).get("changeMessage", "") or ""),
         )
         unread = False
         if read_personas and s.persona_ark:
