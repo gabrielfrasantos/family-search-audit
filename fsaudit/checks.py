@@ -278,7 +278,7 @@ def evaluate_sources(fam: Family, person: Person) -> tuple[list[SourceEval], lis
         if pr is None:
             ev.role = "-"
             sp_names = [n for x in spouse_ids if x in fam.people for n in fam.people[x].names]
-            other = _other_couple(person, f"{s.title} {s.notes} {s.reason}", sp_names)
+            other = _other_couple(person, f"{s.title} {s.notes}", sp_names)
             if other:
                 issues.append(Issue("warning", "source-other-couple", person.id,
                                     f"Source '{s.title[:70]}' names '{other[0]}' with '{other[1]}', "

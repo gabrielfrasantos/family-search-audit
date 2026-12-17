@@ -245,9 +245,14 @@ def classify_source(s: SourceRef) -> str:
         title = (s.title or "").strip().lower()
         return "image" if not title or any(w in text for w in RECORD_WORDS) or \
             "batismo" in title or "óbito" in title else "other"
-    full = f"{text} {s.notes} {s.reason}".lower()
+    # The archive reference may be in the attach reason; the researcher's notes are left out
+    # (they often discuss compilations or other documents). Compilation words veto only when
+    # they name the source itself. Migrated "Legacy NFS" citations are user-supplied
+    # references, mostly to compilations, so they never count as a cited document.
+    full = f"{text} {s.reason}".lower()
     if any(w in full for w in RECORD_WORDS) and ARCHIVE_REF.search(full) and \
-            not any(w in full for w in TREE_WORDS):
+            not any(w in text for w in TREE_WORDS) and \
+            not (s.title or "").lower().startswith("legacy nfs source"):
         # a document of the time, cited where it can be found: evidence, though not checked here
         return "cited-record"
     if any(w in text for w in RECORD_WORDS):

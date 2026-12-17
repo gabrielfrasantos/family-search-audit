@@ -392,6 +392,21 @@ def test_attach_reason_can_make_a_cited_record():
     assert classify_source(SourceRef(id="y", title="Inventário de Rosa Quaresma")) == "record-citation"
 
 
+def test_a_note_about_compilations_does_not_veto_a_cited_record():
+    from fsaudit.model import classify_source
+    s = SourceRef(id="x", title="Inventário de Rosa Quaresma",
+                  citation="Arquivo Público, Inventários, vol. 25, fls. 115",
+                  notes="A genealogia e o nobiliário dão outra data; a árvore deve ser revista.")
+    assert classify_source(s) == "cited-record"
+
+
+def test_legacy_migrated_citations_are_not_cited_records():
+    from fsaudit.model import classify_source
+    s = SourceRef(id="x", title="Legacy NFS Source: Rosa Quaresma - death: ",
+                  citation="volume 11, pag. 293")
+    assert classify_source(s) != "cited-record"
+
+
 def test_a_cited_record_is_primary_but_never_names_a_parent():
     cited = SourceEval(source=SourceRef(id="INV", kind="cited-record"), role="named")
     sc = score([cited, derived(1)])
